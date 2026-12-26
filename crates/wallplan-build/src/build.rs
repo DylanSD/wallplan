@@ -1250,7 +1250,7 @@ pub fn build_from(opts: &BuildOptions, scan: &Scan, mut arch: Value, arch_file: 
                 h: f.h.clone(),
                 sig: if f.h.is_some() { f.sig.clone() } else { None },
                 s: (!f.symbols.is_empty()).then(|| {
-                    f.symbols.iter().map(|s| (s.name.clone(), s.kind.clone(), s.line, u8::from(s.default), String::new())).collect()
+                    f.symbols.iter().map(|s| (s.name.clone(), s.kind.clone(), s.line, u8::from(s.default), s.extra.get("doc").and_then(|d| d.as_str()).unwrap_or_default().to_string())).collect()
                 }),
                 note,
                 tags,
