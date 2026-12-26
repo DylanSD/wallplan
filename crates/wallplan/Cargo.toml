@@ -24,3 +24,4 @@ tokio.workspace = true
 wallplan-extract.workspace = true
 wallplan-health.workspace = true
 wallplan-viewer.workspace = true
+open = "5"
