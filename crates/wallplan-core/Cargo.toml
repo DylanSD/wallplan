@@ -1,0 +1,15 @@
+[package]
+name = "wallplan-core"
+description = "Shared data model, globs, file classification and repo discovery for wallplan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+regex.workspace = true
+sha1.workspace = true
+hex.workspace = true

@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/DylanSD/wallplan"
+
+[workspace.dependencies]
+wallplan-core = { path = "crates/wallplan-core" }
+wallplan-scan = { path = "crates/wallplan-scan" }
+wallplan-build = { path = "crates/wallplan-build" }
+wallplan-store = { path = "crates/wallplan-store" }
+wallplan-harness = { path = "crates/wallplan-harness" }
+wallplan-server = { path = "crates/wallplan-server" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+anyhow = "1"
+thiserror = "2"
+regex = "1"
+sha1 = "0.10"
+hex = "0.4"
+rayon = "1"
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

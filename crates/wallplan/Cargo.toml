@@ -1,0 +1,23 @@
+[package]
+name = "wallplan"
+description = "See how your app fits together: an interactive, plain-English map of a codebase, as one binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "wallplan"
+path = "src/main.rs"
+
+[dependencies]
+wallplan-core.workspace = true
+wallplan-scan.workspace = true
+wallplan-build.workspace = true
+wallplan-store.workspace = true
+wallplan-harness.workspace = true
+wallplan-server.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
