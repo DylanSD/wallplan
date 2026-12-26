@@ -52,8 +52,9 @@ named groups (by package and folder first, then by which files use each other).
 ## Commands
 
 ```
-wallplan scan | build | refresh | init | describe [--run] | map | demo | serve | export | query | engines
+wallplan scan | build | refresh | init | describe [--run] | map | demo | serve | export | query | engines | nas
 wallplan --map-dir DIR ...      # keep the map outside the codebase (also WALLPLAN_MAP_DIR)
+wallplan --no-nas ...           # don't sync with the NAS this run (also WALLPLAN_NAS=0)
 ```
 
 ## On a home server
@@ -69,12 +70,45 @@ scripts/install-service.sh ~/code/my-app 4378      # one per codebase, each on i
 It installs `wallplan`, maps the codebase, refreshes the map each time the service starts, and starts on boot.
 Note that anyone on your network can use the map's Ask bar, which runs the box's agent over that code.
 
+## Sharing maps through a NAS
+
+With several devices and a NAS running nasd (a small HTTP file API), a map is
+built once per git commit and every device uses it, with the same comments, edits, card positions and flows.
+It's on by itself once a key is configured; nothing in the repo holds the address or the key:
+
+```bash
+mkdir -p ~/.config/wallplan
+echo 'http://nas.local:8440/nas/v1' > ~/.config/wallplan/nasd-url    # or WALLPLAN_NAS_URL
+echo '<your nasd key>'             > ~/.config/wallplan/nasd-key    # or NASD_KEY
+chmod 600 ~/.config/wallplan/nasd-key
+```
+
+Then `map`, `build`, `refresh`, `serve` and `demo` pull first and push after. When the NAS already has the map
+for this commit (and the same architecture and descriptions), it's downloaded instead of scanning the code; a map
+built here is uploaded for the others. `serve` sends changes about 10 seconds after the last one and checks for
+other devices' changes every 30 seconds, refreshing open tabs. With no key, or the NAS not answering, everything
+works locally and one line says the sync was skipped.
+
+```
+wallplan nas status | pull | push | ls [root]    # what the NAS holds and what's waiting to sync
+wallplan --no-nas map                            # not this time (also WALLPLAN_NAS=0)
+wallplan --nas-project NAME ...                  # the project's folder name (default: the git remote's repo name)
+```
+
+On the NAS, each codebase has a folder: `maps/<commit>/…` (never changed once written), `branches/<branch>.json`,
+`shared/` (architecture.json, descriptions), and `wallplan.db` (user data only), written under a lock file.
+Changes made on two devices at once are merged: the newest change to each thing wins and deletions stick. The
+demo's map is shared as `demo-shop`.
+
 ## Testing
 
 ```bash
 scripts/test.sh           # everything: Rust tests, lint, and headless Chrome on a stand-in server, an export and the demo
 scripts/test.sh --quick   # Rust tests and lint only, no Chrome
+cargo test -p wallplan --test nas_e2e -- --ignored --nocapture   # once, against your real NAS (a throwaway folder)
 ```
+
+The tests never touch a real NAS (`scripts/test.sh` sets `WALLPLAN_NAS=0`; the sync tests use a stand-in nasd).
 
 The browser suite (`crates/wallplan-viewer/tests/browser`) saves a screenshot of every step; the script prints where.
 

@@ -126,7 +126,57 @@ ALTER TABLE links ADD COLUMN bi INTEGER;
 CREATE TABLE view_state (root TEXT PRIMARY KEY, open_json TEXT NOT NULL, updated_at TEXT NOT NULL);
 "#;
 
-const MIGRATIONS: &[&str] = &[V1, V2];
+/// V3: sharing user data between devices (a NAS). Comments get a stable `uid` (their integer ids collide across
+/// devices), positions and settings an `updated_at` (newest wins in a merge), deletions leave a tombstone (kept by
+/// triggers, so every way of deleting, undo included, is covered), and history rows merged in from another device
+/// are marked `origin = 'sync'` (undo only reverts this device's own changes).
+const V3: &str = r#"
+ALTER TABLE comments ADD COLUMN uid TEXT;
+UPDATE comments SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL;
+CREATE UNIQUE INDEX comments_uid ON comments(uid);
+CREATE TRIGGER comments_uid_fill AFTER INSERT ON comments WHEN NEW.uid IS NULL BEGIN
+  UPDATE comments SET uid = lower(hex(randomblob(16))) WHERE id = NEW.id;
+END;
+ALTER TABLE positions ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+UPDATE positions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+CREATE TRIGGER positions_ts_fill AFTER INSERT ON positions WHEN NEW.updated_at = '' BEGIN
+  UPDATE positions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE board = NEW.board AND ref = NEW.ref;
+END;
+ALTER TABLE settings ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+UPDATE settings SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+CREATE TRIGGER settings_ts_fill AFTER INSERT ON settings WHEN NEW.updated_at = '' BEGIN
+  UPDATE settings SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key = NEW.key;
+END;
+ALTER TABLE history ADD COLUMN origin TEXT;
+-- a deleted user row: tbl, its natural key (columns joined by char(31); a comment's uid), when
+CREATE TABLE tombstones (tbl TEXT NOT NULL, key TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (tbl, key)) WITHOUT ROWID;
+"#;
+
+/// Natural key of each user table as an SQL expression over `{R}` (OLD or NEW), as tombstones store it.
+pub const USER_KEYS: &[(&str, &str)] = &[
+    ("comments", "{R}.uid"),
+    ("edits", "{R}.ref || char(31) || {R}.field"),
+    ("positions", "{R}.board || char(31) || {R}.ref"),
+    ("flows_user", "{R}.id"),
+    ("dismissals", "{R}.issue_id"),
+    ("settings", "{R}.key"),
+    ("view_state", "{R}.root"),
+];
+
+fn v3_triggers() -> String {
+    let mut s = String::new();
+    for (t, k) in USER_KEYS {
+        let old = k.replace("{R}", "OLD");
+        let new = k.replace("{R}", "NEW");
+        s += &format!(
+            "CREATE TRIGGER {t}_tomb AFTER DELETE ON {t} BEGIN INSERT OR REPLACE INTO tombstones(tbl, key, at) VALUES ('{t}', {old}, strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;\n\
+             CREATE TRIGGER {t}_untomb AFTER INSERT ON {t} BEGIN DELETE FROM tombstones WHERE tbl = '{t}' AND key = {new}; END;\n"
+        );
+    }
+    s
+}
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
 
 /// Bring the schema up to date. Returns true when the database was new.
 pub fn migrate(conn: &mut Connection) -> Result<bool> {
@@ -139,6 +189,9 @@ pub fn migrate(conn: &mut Connection) -> Result<bool> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
+        if i == 2 {
+            tx.execute_batch(&v3_triggers())?;
+        }
         if i + 1 == MIGRATIONS.len() {
             // indexes of every generated table, made once the tables exist (imports drop and remake them)
             for (_, create) in GENERATED_INDEXES {

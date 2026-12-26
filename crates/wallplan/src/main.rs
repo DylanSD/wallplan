@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
 mod demo;
+mod nas;
 
 #[derive(Parser)]
 #[command(name = "wallplan", version, about = "An interactive, plain-English map of a codebase", long_about = None)]
@@ -16,6 +17,12 @@ struct Cli {
     /// without writing into it
     #[arg(long, global = true, value_name = "DIR")]
     map_dir: Option<PathBuf>,
+    /// Don't sync with the NAS this run (also WALLPLAN_NAS=0). Syncing is on whenever a nasd key is configured
+    #[arg(long, global = true)]
+    no_nas: bool,
+    /// The project's folder name on the NAS (default: the git remote's repo name, else the folder's name)
+    #[arg(long, global = true, value_name = "NAME")]
+    nas_project: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -127,6 +134,23 @@ enum Cmd {
     Query { root: Option<PathBuf>, q: Vec<String> },
     /// Which agent harnesses are installed
     Engines,
+    /// Maps and user data shared through a NAS (nasd): status, pull, push, ls
+    Nas {
+        #[command(subcommand)]
+        what: NasCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum NasCmd {
+    /// Is the NAS reachable, what it holds for this codebase, and what's waiting to sync
+    Status { root: Option<PathBuf> },
+    /// Get the latest architecture, descriptions and user data from the NAS
+    Pull { root: Option<PathBuf> },
+    /// Send this device's architecture, descriptions and user data to the NAS
+    Push { root: Option<PathBuf> },
+    /// What the NAS holds for this project
+    Ls { root: Option<PathBuf> },
 }
 
 fn root_of(r: Option<PathBuf>) -> Result<PathBuf> {
@@ -135,13 +159,37 @@ fn root_of(r: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 fn scan(root: &Path, max_file_kb: u64, include_worktrees: bool) -> Result<wallplan_scan::ScanResult> {
-    wallplan_scan::scan(&wallplan_scan::ScanOptions {
+    let version = nas::code_version(root);
+    let r = wallplan_scan::scan(&wallplan_scan::ScanOptions {
         root: root.to_path_buf(),
         out: MAP_DIR.get().cloned().flatten().map(|d| d.join(".cache").join("scan.ndjson")),
         max_file_kb,
         include_worktrees,
         include: vec!["code".into()],
-    })
+    })?;
+    // which code the scan is of, so a later `build` knows whether its map may be shared under this version
+    let mark = map_of(root).join(".cache").join("scan.version");
+    match version {
+        Some(v) => {
+            let _ = std::fs::create_dir_all(mark.parent().unwrap());
+            let _ = std::fs::write(&mark, v.version);
+        }
+        None => {
+            let _ = std::fs::remove_file(&mark);
+        }
+    }
+    Ok(r)
+}
+
+/// The scan's code version (written by [`scan`]).
+fn scan_version(root: &Path) -> Option<String> {
+    std::fs::read_to_string(map_of(root).join(".cache").join("scan.version")).ok().map(|s| s.trim().to_string())
+}
+
+/// The NAS for this run, with inputs and user data pulled. None when it isn't used (one line says why).
+fn nas_start(root: &Path) -> Option<wallplan_nas::Sync> {
+    let s = nas::start(root, &map_of(root))?;
+    nas::pull(&s).then_some(s)
 }
 
 fn opts(root: &Path) -> wallplan_build::BuildOptions {
@@ -190,6 +238,8 @@ fn main() -> Result<()> {
         None => None,
     };
     let _ = MAP_DIR.set(dir);
+    nas::NO_NAS.store(cli.no_nas, std::sync::atomic::Ordering::Relaxed);
+    let _ = nas::PROJECT.set(cli.nas_project.clone());
     match cli.cmd {
         Cmd::Scan { root, max_file_kb, include_worktrees, json } => {
             let root = root_of(root)?;
@@ -205,7 +255,29 @@ fn main() -> Result<()> {
         }
         Cmd::Build { root, json } => {
             let root = root_of(root)?;
+            let sync = nas_start(&root);
+            let map = map_of(&root);
+            let key = sync.as_ref().and_then(|_| nas::key(&root, &map));
+            if let (Some(s), Some(k)) = (&sync, &key) {
+                if let Some(info) = nas::fetch(s, k) {
+                    let report = info["report"].as_str().unwrap_or("");
+                    if json {
+                        println!("{}", serde_json::json!({ "schema": "wallplan/build-result@1", "ok": true, "errors": [], "warnings": [], "report": report, "fromNas": true }));
+                    } else {
+                        println!("{report}");
+                    }
+                    nas::push(s);
+                    return Ok(());
+                }
+            }
             let out = build(&root)?;
+            if let (Some(s), Some(k)) = (&sync, &key) {
+                // only a build of a scan of this very code may be shared under its version
+                if out.ok() && scan_version(&root).as_deref() == Some(k.code.version.as_str()) {
+                    nas::share(s, k, &out.report);
+                }
+                nas::push(s);
+            }
             if json {
                 println!("{}", serde_json::json!({ "schema": "wallplan/build-result@1", "ok": out.errors.is_empty(), "errors": out.errors, "warnings": out.warnings, "report": out.report }));
             } else {
@@ -222,6 +294,15 @@ fn main() -> Result<()> {
             if !graph_file.exists() {
                 bail!("No map yet to refresh. Run: wallplan map {}", root.display());
             }
+            let sync = nas_start(&root);
+            let key = sync.as_ref().and_then(|_| nas::key(&root, &o.map_dir));
+            if let (Some(s), Some(k)) = (&sync, &key) {
+                if let Some(info) = nas::fetch(s, k) {
+                    println!("{}", info["report"].as_str().unwrap_or(""));
+                    nas::push(s);
+                    return Ok(());
+                }
+            }
             let old = wallplan_build::read_graph(&graph_file)?;
             let r = scan(&root, 2048, false)?;
             let out = wallplan_build::refresh(&o, &old, &r.scan)?;
@@ -229,6 +310,13 @@ fn main() -> Result<()> {
                 publish(&out.build, &o.map_dir)?;
             }
             println!("{}", out.report);
+            if let Some(s) = &sync {
+                // the refresh may have carried descriptions over: the map is of the inputs as they are now
+                if let (true, Some(k)) = (out.build.ok(), nas::key(&root, &o.map_dir)) {
+                    nas::share(s, &k, &out.build.report);
+                }
+                nas::push(s);
+            }
         }
         Cmd::Init { root, force } => {
             let root = root_of(root)?;
@@ -271,6 +359,7 @@ fn main() -> Result<()> {
             let n = demo::write(&dir, scale)?;
             let root = dir.canonicalize()?;
             println!("DEMO  wrote a made-up shop ({n} files) to {}", root.display());
+            // shared on a NAS as `demo-shop` (see nas::project_for), apart from real projects
             map_and_serve(&root, port, !no_open, !no_serve)?;
         }
         Cmd::Serve { root, port, engine, model, no_open, stop, lan, stay } => {
@@ -296,6 +385,32 @@ fn main() -> Result<()> {
             let store = wallplan_store::Store::open(&map.join("wallplan.db"))?;
             let hits = store.search(&q.join(" "), 50)?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
+        }
+        Cmd::Nas { what } => {
+            let (root, act) = match what {
+                NasCmd::Status { root } => (root, "status"),
+                NasCmd::Pull { root } => (root, "pull"),
+                NasCmd::Push { root } => (root, "push"),
+                NasCmd::Ls { root } => (root, "ls"),
+            };
+            let root = root_of(root)?;
+            let map = map_of(&root);
+            if act == "status" {
+                nas::status(&root, &map);
+                return Ok(());
+            }
+            let Some(s) = nas::start(&root, &map) else { std::process::exit(1) };
+            let ok = match act {
+                "pull" => nas::pull(&s),
+                "push" => nas::pull(&s) && nas::push(&s),
+                _ => {
+                    nas::ls(&s)?;
+                    true
+                }
+            };
+            if !ok {
+                std::process::exit(1);
+            }
         }
         Cmd::Engines => {
             let found = wallplan_harness::detect();
@@ -323,28 +438,73 @@ fn pick_engine(name: Option<&str>) -> Result<wallplan_harness::Engine> {
 }
 
 /// Scan, write a starter architecture.json when there is none, build, then serve.
+/// With a NAS: its architecture, descriptions and user data first; its map of this very code and inputs instead of
+/// scanning when it has one; else the map built here is sent for the other devices.
 fn map_and_serve(root: &Path, port: u16, open_browser: bool, serve_it: bool) -> Result<()> {
-    let r = scan(root, 2048, false)?;
+    let t = std::time::Instant::now();
+    let sync = nas_start(root);
     let map = map_of(root);
     let arch_file = map.join("architecture.json");
+    let mut scanned = false;
     if !arch_file.exists() {
+        let r = scan(root, 2048, false)?;
+        scanned = true;
         let arch = wallplan_build::init_architecture(&r.scan);
         std::fs::create_dir_all(&map)?;
         std::fs::write(&arch_file, serde_json::to_string_pretty(&arch)? + "\n")?;
         println!("no architecture.json yet: wrote a starter one from the code's packages");
     }
-    let out = build(root)?;
-    println!("{}", out.report);
-    if !out.errors.is_empty() {
-        std::process::exit(1);
+    let key = sync.as_ref().and_then(|_| nas::key(root, &map));
+    let fetched = match (&sync, &key) {
+        (Some(s), Some(k)) => nas::fetch(s, k),
+        _ => None,
+    };
+    match &fetched {
+        Some(info) => println!("{}", info["report"].as_str().unwrap_or("")),
+        None => {
+            if !scanned {
+                scan(root, 2048, false)?;
+            }
+            let out = build(root)?;
+            println!("{}", out.report);
+            if !out.errors.is_empty() {
+                std::process::exit(1);
+            }
+            if let (Some(s), Some(k)) = (&sync, &key) {
+                nas::share(s, k, &out.report);
+            }
+        }
+    }
+    if let Some(s) = &sync {
+        nas::push(s);
+        eprintln!("NAS   map ready in {:.1}s ({})", t.elapsed().as_secs_f64(), if fetched.is_some() { "from the NAS" } else { "scanned and built here" });
     }
     if serve_it {
-        serve(root, port, None, None, open_browser, false, false)?;
+        serve_with(root, port, None, None, open_browser, false, false, sync)?;
     }
     Ok(())
 }
 
 fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, open_browser: bool, lan: bool, stay: bool) -> Result<()> {
+    if wallplan_server::running(&map_of(root)).is_some() {
+        return serve_with(root, port, engine, model, open_browser, lan, stay, None);
+    }
+    let sync = nas_start(root);
+    serve_with(root, port, engine, model, open_browser, lan, stay, sync)
+}
+
+/// Serve; with a NAS, keep the user data in sync while it runs (and send what's left when it stops).
+#[allow(clippy::too_many_arguments)]
+fn serve_with(
+    root: &Path,
+    port: u16,
+    engine: Option<String>,
+    model: Option<String>,
+    open_browser: bool,
+    lan: bool,
+    stay: bool,
+    sync: Option<wallplan_nas::Sync>,
+) -> Result<()> {
     let map = map_of(root);
     if let Some(url) = wallplan_server::running(&map) {
         println!("WALLPLAN  {url}  (already running)");
@@ -358,8 +518,9 @@ fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, 
         Some(e) => Some(pick_engine(Some(&e))?),
         None => wallplan_harness::detect().into_iter().next(),
     };
+    let bg = sync.map(nas::Background::start);
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(wallplan_server::serve(wallplan_server::ServeOptions {
+    let res = rt.block_on(wallplan_server::serve(wallplan_server::ServeOptions {
         root: root.to_path_buf(),
         map_dir: map,
         port,
@@ -368,7 +529,11 @@ fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, 
         open_browser,
         lan,
         stay,
-    }))
+    }));
+    if let Some(bg) = bg {
+        bg.finish();
+    }
+    res
 }
 
 /// Fill in every worksheet with an agent, one at a time, writing each descriptions file as it comes back.

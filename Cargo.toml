@@ -18,6 +18,7 @@ wallplan-build = { path = "crates/wallplan-build" }
 wallplan-store = { path = "crates/wallplan-store" }
 wallplan-harness = { path = "crates/wallplan-harness" }
 wallplan-server = { path = "crates/wallplan-server" }
+wallplan-nas = { path = "crates/wallplan-nas" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow = "1"

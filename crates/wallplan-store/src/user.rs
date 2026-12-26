@@ -169,6 +169,31 @@ fn insert_rows(tx: &Transaction, table: &str, list: &[Value]) -> Result<()> {
     Ok(())
 }
 
+/// The column that says when a user row last changed (newest wins when devices merge).
+pub(crate) fn ts_col(table: &str) -> Option<&'static str> {
+    match table {
+        "comments" | "edits" | "positions" | "flows_user" | "settings" | "view_state" => Some("updated_at"),
+        "dismissals" => Some("created_at"),
+        _ => None,
+    }
+}
+
+fn touch_rows(tx: &Transaction, table: &str, list: &[Value]) -> Result<()> {
+    let Some(ts) = ts_col(table) else { return Ok(()) };
+    let keys = pk(table);
+    let sql = format!(
+        "UPDATE {table} SET {ts} = ? WHERE {}",
+        keys.iter().map(|k| format!("{k} = ?")).collect::<Vec<_>>().join(" AND ")
+    );
+    let now = now_iso();
+    for r in list {
+        let mut args = vec![rusqlite::types::Value::Text(now.clone())];
+        args.extend(keys.iter().map(|k| sql_value(&r[*k])));
+        tx.execute(&sql, params_from_iter(args))?;
+    }
+    Ok(())
+}
+
 fn record(
     tx: &Transaction,
     actor: &str,
@@ -383,6 +408,8 @@ impl Store {
                 params![id, clip(b, 20_000), now],
             )?;
         }
+        // any change counts as an update (a merge with another device keeps the newest)
+        tx.execute("UPDATE comments SET updated_at = ?2 WHERE id = ?1", params![id, now])?;
         let action = match resolved {
             Some(true) => {
                 tx.execute(
@@ -542,8 +569,8 @@ impl Store {
                 &[&board, r],
             )?);
             tx.execute(
-                "INSERT OR REPLACE INTO positions(board, ref, x, y) VALUES (?1,?2,?3,?4)",
-                params![board, r, x, y],
+                "INSERT OR REPLACE INTO positions(board, ref, x, y, updated_at) VALUES (?1,?2,?3,?4,?5)",
+                params![board, r, x, y, now_iso()],
             )?;
             after.extend(rows(
                 &tx,
@@ -821,8 +848,8 @@ impl Store {
         let before = rows(&tx, "settings", "key = ?1", &[&key])?;
         match value {
             Some(v) => tx.execute(
-                "INSERT OR REPLACE INTO settings(key, value) VALUES (?1,?2)",
-                params![key, v],
+                "INSERT OR REPLACE INTO settings(key, value, updated_at) VALUES (?1,?2,?3)",
+                params![key, v, now_iso()],
             )?,
             None => tx.execute("DELETE FROM settings WHERE key = ?1", [key])?,
         };
@@ -872,7 +899,7 @@ impl Store {
         let tx = self.conn.transaction()?;
         let last: Option<(i64, String, String)> = tx
             .query_row(
-                "SELECT id, before_json, after_json FROM history WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1",
+                "SELECT id, before_json, after_json FROM history WHERE undone_at IS NULL AND origin IS NULL ORDER BY id DESC LIMIT 1",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -892,7 +919,10 @@ impl Store {
         }
         let empty = Vec::new();
         delete_rows(&tx, &table, after["rows"].as_array().unwrap_or(&empty))?;
-        insert_rows(&tx, &table, before["rows"].as_array().unwrap_or(&empty))?;
+        let restored = before["rows"].as_array().unwrap_or(&empty);
+        insert_rows(&tx, &table, restored)?;
+        // what undo puts back is a change made now: it must win over older copies on other devices
+        touch_rows(&tx, &table, restored)?;
         tx.execute(
             "UPDATE history SET undone_at = ?2 WHERE id = ?1",
             params![id, now_iso()],

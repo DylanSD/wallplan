@@ -1,0 +1,23 @@
+[package]
+name = "wallplan-nas"
+description = "Share wallplan maps and user data between devices through nasd, a small HTTP file API on a NAS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wallplan-core.workspace = true
+wallplan-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+hex.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "json"] }
+flate2 = "1"
+sha2 = "0.10"
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+tokio = { workspace = true }

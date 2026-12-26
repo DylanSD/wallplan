@@ -29,6 +29,7 @@ behaviour, do what it does, and check by running it (`node skills/floorplan/scri
 | `wallplan-store` | SQLite: import a `Graph`; board queries; user data (comments, edits, positions, flows, dismissals, history, undo) | core |
 | `wallplan-harness` | adapters that run an agent: claude, codex, pi, command, api | core |
 | `wallplan-server` | axum HTTP server on 127.0.0.1, token, API below; serves wallplan-viewer's page and assets | core, store, harness, viewer |
+| `wallplan-nas` | nasd client, map versions (git), syncing a map folder with its project folder on a NAS | core, store |
 | `wallplan` | the CLI binary | all |
 
 ## Map folder
@@ -104,14 +105,25 @@ Generated tables (replaced on every import, inside one transaction): `nodes`, `p
 
 User tables (never touched by import):
 
-- `comments(id, ref, parent_id, author, body, created_at, updated_at, resolved_at)` (ref = `n:`/`f:`/`r:`/`pkg:`)
+- `comments(id, ref, parent_id, author, body, created_at, updated_at, resolved_at, uid)` (ref = `n:`/`f:`/`r:`/`pkg:`;
+  `uid`: random, stable across devices; any change, resolving included, sets `updated_at`)
 - `edits(ref, field, value, updated_at)`: overrides for `label`, `summary`, `name`, `description`
   on any ref; applied over generated values when served; kept when the scan changes (orphans reported, not deleted)
-- `positions(board, ref, x, y)`: cards the person moved
+- `positions(board, ref, x, y, updated_at)`: cards the person moved
 - `flows_user(id, json, created_at, updated_at)`: flows made from the map (Floorplan's custom-flows.json)
 - `dismissals(issue_id, reason, created_at)`
-- `history(id, at, actor, action, ref, before_json, after_json)`: every user-data change; `undo()` reverts the last
-- `settings(key, value)`
+- `history(id, at, actor, action, ref, before_json, after_json, undone_at, origin)`: every user-data change;
+  `undo()` reverts the last one made on this device (`origin` NULL; rows merged in from another are `'sync'`) and
+  stamps what it puts back with the current time
+- `settings(key, value, updated_at)` (`imported.*` keys stay on their device)
+- `view_state(root, open_json, updated_at)`
+- `tombstones(tbl, key, at)`: deleted rows by natural key, kept by triggers (every way of deleting, undo included)
+
+Sharing between devices (schema 3): `merge_user_data_from(path)` merges another copy's user data in (natural keys:
+`edits(ref, field)`, `positions(board, ref)`, `flows_user(id)`, `dismissals(issue_id)`, `settings(key)`,
+`view_state(root)`, comments by `uid` with `parent_id` mapped through uids; the newest of row/row/tombstone/tombstone
+wins, a deletion on a tie; history is a union by `(at, actor, action, ref)`); `export_user_data(path)` writes a
+one-file copy with user tables only; `user_data_digest()` fingerprints user data.
 
 Board query: `board(ref) -> Board { node, children: [card], links: [aggregated link between children], crumbs }`
 where a card is a child node, package, folder chip, file or route, with edits applied. Links between two cards
@@ -175,7 +187,45 @@ wallplan open [root]            serve in the background + open the browser
 wallplan export [root] [file]   self-contained HTML copy
 wallplan query [root] <q>       look things up in the map (for agents)
 wallplan init [root]            write a starter architecture.json from packages (no agent needed)
+wallplan nas status|pull|push|ls [root]   the NAS (see below)
+--no-nas (WALLPLAN_NAS=0)       don't sync this run;  --nas-project NAME   the project's folder on the NAS
 ```
+
+## Sharing through a NAS (`wallplan-nas`)
+
+On whenever a nasd key is configured: `NASD_KEY` / `WALLPLAN_NAS_URL`, else `~/.config/wallplan/nasd-key` /
+`nasd-url` (never in the repo). `map`, `build`, `refresh`, `serve` and `demo` pull first and push after; with no key
+or no answer they work locally and print one `NAS   sync skipped: <why>` line on stderr. Every nasd call has a
+timeout; errors never include the address or the key. Paths are relative to the key's folder:
+
+```
+<project>/maps/<version>/<inputs>/   graph.json.gz, graph.ndjson.gz, scan.ndjson.gz, index.html.gz, map.json
+<project>/branches/<branch>.json     {"version","commit","inputs","map","at","device"}
+<project>/shared/architecture.json, shared/descriptions/*.json
+<project>/wallplan.db                user tables only
+<project>/wallplan.db.lock           {"device","pid","at","expires","expires_ms","id"}, good for 60 s
+```
+
+- `<project>`: `--nas-project`, `demo-shop` for `wallplan demo`, else the git remote origin's repo name, else the
+  folder's name.
+- `<version>`: `git rev-parse HEAD`; with uncommitted changes `<commit>+<12 hex of git diff HEAD and the untracked
+  files>`; a folder of repos `multi-<16 hex of every repo's version>`; the demo `demo-<16 hex>` (in its
+  `.wallplan-demo` file). No git: no map sharing (user data still syncs). `<inputs>`: 8 hex of architecture.json,
+  descriptions/*.json and the wallplan version, so a map is only reused when built from the same ones.
+  `map.json` records version, commit, branch, dirty, inputs, device, time, wallplan version, files, build report.
+- Maps: when `maps/<version>/<inputs>/map.json` exists, the files are downloaded and graph.ndjson imported (no scan,
+  no build). Else the map built here is uploaded to `<inputs>.tmp-<random>/` and moved into place without overwrite
+  (409: another device was first, fine). `build` only uploads when its scan (`.cache/scan.version`) is of this code.
+- User data and inputs: pulled when the NAS's copy changed since the last sync (`.cache/nas.json`: db ETag, our
+  digest when it matched, inputs by `size@modified` and sha256), merged into ours. Push: take the lock (PUT without
+  overwrite; an expired lock is taken over, a live one waited for up to 20 s), merge the NAS's copy in first if it
+  changed, upload to a temporary name, move it over, release. An input changed on both sides keeps the NAS's copy;
+  ours goes to `<map>/conflicts/<name>.conflict-<device>.json`.
+- `serve`: its own thread and connection; pushes 10 s after the last change, polls every 30 s (a merge shows up in
+  open tabs through the `changed` event), retries every 30 s while the NAS is down, pushes what's left on exit.
+- Tests never use a real NAS (`scripts/test.sh` sets `WALLPLAN_NAS=0`; `crates/wallplan-nas/tests` run against an
+  in-process stand-in). `crates/wallplan/tests/nas_e2e.rs` (ignored) is the one run against the real one, in a
+  throwaway `_test-<random>` folder it deletes.
 
 ## Testing
 

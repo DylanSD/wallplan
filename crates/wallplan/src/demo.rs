@@ -7,8 +7,18 @@ use anyhow::{bail, Result};
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// The file that marks a folder as one `wallplan demo` wrote, so it may be rewritten.
+/// The file that marks a folder as one `wallplan demo` wrote, so it may be rewritten. It also holds the shop's
+/// version (`version: demo-<hash>`), which stands in for a git commit when the map is shared through a NAS.
 pub const MARKER: &str = ".wallplan-demo";
+
+/// The name the demo's map has on a NAS, apart from real projects.
+pub const NAS_PROJECT: &str = "demo-shop";
+
+/// The version a `wallplan demo` folder records in its marker file.
+pub fn version(dir: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(dir.join(MARKER)).ok()?;
+    t.lines().find_map(|l| l.strip_prefix("version: ")).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
 
 const AREAS: &[&str] = &[
     "cart", "checkout", "catalog", "search", "account", "orders", "admin", "reviews", "support", "promos", "inventory",
@@ -189,6 +199,14 @@ pub fn write(dir: &Path, scale: usize) -> Result<usize> {
     }
     put("worker/shop_worker/main.py".into(), main);
 
+    // the shop's version (its files are the same everywhere), for sharing its map through a NAS
+    let mut sorted: Vec<&(String, String)> = files.iter().filter(|(p, _)| p != MARKER).collect();
+    sorted.sort();
+    let parts: Vec<&[u8]> = sorted.iter().flat_map(|(p, b)| [p.as_bytes(), b.as_bytes()]).collect();
+    let version = format!("demo-{}", &wallplan_nas::version::sha_hex(&parts)[..16]);
+    for f in files.iter_mut().filter(|(p, _)| p == MARKER) {
+        f.1 = format!("Written by `wallplan demo`. Safe to delete.\nversion: {version}\n");
+    }
     let n = files.len();
     for (path, body) in files {
         let p = dir.join(&path);

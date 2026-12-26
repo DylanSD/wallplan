@@ -16,6 +16,9 @@ QUICK=0; [[ "${1:-}" == "--quick" ]] && QUICK=1
 OUT=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/wallplan-test.XXXXXX")}
 PORT=${PORT:-4399}
 mkdir -p "$OUT"
+# never sync with a real NAS from the tests (the one deliberate end-to-end run is
+# `cargo test -p wallplan --test nas_e2e -- --ignored --nocapture`)
+export WALLPLAN_NAS=0
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 step "Rust tests"

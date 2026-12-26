@@ -9,6 +9,9 @@
 //!   `view_state`): what
 //!   people do on the map. Never touched by an import. Every change is written to `history` so it can be undone.
 //!
+//! User data can be shared between devices: [`Store::merge_user_data_from`] merges another copy in (newest
+//! change wins, deletions kept as tombstones), [`Store::export_user_data`] writes a user-data-only copy.
+//!
 //! Boards ([`Store::board`]) are what the viewer draws one level at a time: the cards inside a node, package
 //! or folder, and the links between them, aggregated in SQL from the file-level links.
 
@@ -17,6 +20,7 @@ mod graph_out;
 mod import;
 mod legacy;
 mod schema;
+mod sync;
 mod user;
 mod util;
 mod view;
@@ -24,6 +28,7 @@ mod view;
 pub use view::{View, ViewItem, ViewLink, ViewTimings};
 pub use board::{Board, BoardLink, Card, Crumb, Pos};
 pub use import::{graph_json_records, ImportStats};
+pub use sync::{MergeStats, USER_TABLES};
 pub use user::{Comment, Dismissal, Edit, HistoryEntry, SearchHit};
 
 use anyhow::{Context, Result};
