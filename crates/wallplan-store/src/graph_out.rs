@@ -106,9 +106,8 @@ impl Store {
         h.insert("summary".into(), summary);
         if with_issues {
             h.insert("issues".into(), Value::Array(issues));
-        } else {
-            h.insert("count".into(), json!(count));
         }
+        h.insert("count".into(), json!(count));
         if !dismissed.is_empty() {
             h.insert("dismissed".into(), serde_json::to_value(&dismissed)?);
         }
@@ -507,7 +506,8 @@ impl Store {
                 "history": count("SELECT COUNT(*) FROM history WHERE undone_at IS NULL")?,
             },
             "packages": { "count": count("SELECT COUNT(*) FROM packages")?, "byKind": by_kind, "top": top },
-            "health": self.health_value(false)?,
+            // the findings themselves, not only counts: the Health panel lists them, and they are small
+            "health": self.health_value(true)?,
             "tour": self.tour()?,
             "flows": self.all_flows()?,
         }))

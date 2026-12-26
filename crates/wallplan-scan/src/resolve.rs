@@ -248,6 +248,9 @@ pub struct Resolver<'a> {
     go_mods: Vec<(String, String)>,
     go_dir_files: HashMap<String, Vec<String>>,
     crate_roots: Vec<String>,
+    /// Crates in this codebase by the name code imports them with (`wallplan_core`), to their `src` folder,
+    /// so `use wallplan_core::model` links to that crate's file instead of counting as an outside package.
+    local_crates: HashMap<String, String>,
     jvm_index: HashMap<String, Vec<String>>,
     jvm_packages: HashMap<String, HashMap<String, Vec<String>>>,
     swift_modules: HashMap<String, String>,
@@ -306,6 +309,7 @@ impl<'a> Resolver<'a> {
         let mut crate_roots: Vec<String> =
             dirs_with(files, "Cargo.toml").into_iter().map(|d| if d == "." { "src".into() } else { format!("{d}/src") }).collect();
         crate_roots.sort_by_key(|a| std::cmp::Reverse(a.len()));
+        let local_crates = local_crates(root, &dirs_with(files, "Cargo.toml"));
 
         // JVM
         let mut jvm_index: HashMap<String, Vec<String>> = HashMap::new();
@@ -471,6 +475,7 @@ impl<'a> Resolver<'a> {
             go_mods,
             go_dir_files,
             crate_roots,
+            local_crates,
             jvm_index,
             jvm_packages,
             swift_modules,
@@ -892,6 +897,22 @@ impl<'a> Resolver<'a> {
         if RUST_STD.contains(&segs[0]) {
             return Res::Builtin;
         }
+        if let Some(src) = self.local_crates.get(segs[0]) {
+            let rest: Vec<&str> = segs.iter().skip(1).take(20).copied().collect();
+            for k in (1..=rest.len()).rev() {
+                let b = format!("{src}/{}", rest[..k].join("/"));
+                for c in [format!("{b}.rs"), format!("{b}/mod.rs")] {
+                    if self.has(&c) {
+                        return Res::File(c);
+                    }
+                }
+            }
+            for c in [format!("{src}/lib.rs"), format!("{src}/main.rs")] {
+                if self.has(&c) {
+                    return Res::File(c);
+                }
+            }
+        }
         Res::External { name: segs[0].to_string(), eco: "cargo".into() }
     }
 
@@ -1278,6 +1299,34 @@ mod tests {
     }
 
     #[test]
+    fn rust_workspace_crates_are_local() {
+        let dir = std::env::temp_dir().join(format!("wallplan-scan-ws-{}", std::process::id()));
+        for (p, t) in [
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            ("crates/core/Cargo.toml", "[package]\nname = \"my-core\"\nversion = \"0.1.0\"\n"),
+            ("crates/cli/Cargo.toml", "[package]\nname = \"my-cli\"\n\n[lib]\nname = \"clilib\"\n"),
+        ] {
+            std::fs::create_dir_all(dir.join(p).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(p), t).unwrap();
+        }
+        let files = vec![
+            file("Cargo.toml", "toml"),
+            file("crates/core/Cargo.toml", "toml"),
+            file("crates/core/src/lib.rs", "rust"),
+            file("crates/core/src/model.rs", "rust"),
+            file("crates/cli/Cargo.toml", "toml"),
+            file("crates/cli/src/lib.rs", "rust"),
+        ];
+        let r = Resolver::new(&dir, &files);
+        assert_eq!(r.resolve(&files[5], &imp("my_core::model::Scan")), Res::File("crates/core/src/model.rs".into()));
+        assert_eq!(r.resolve(&files[5], &imp("my_core::short_hash")), Res::File("crates/core/src/lib.rs".into()));
+        assert_eq!(r.resolve(&files[2], &imp("clilib::run")), Res::File("crates/cli/src/lib.rs".into()));
+        assert_eq!(r.resolve(&files[2], &imp("my_cli::run")), Res::External { name: "my_cli".into(), eco: "cargo".into() });
+        assert_eq!(r.resolve(&files[2], &imp("serde::Serialize")), Res::External { name: "serde".into(), eco: "cargo".into() });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rust_and_go() {
         let dir = std::env::temp_dir().join(format!("wallplan-scan-go-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("svc")).unwrap();
@@ -1365,4 +1414,39 @@ mod tests {
         assert_eq!(r.resolve(&files[1], &k("Laravel\\Sanctum\\HasApiTokens")), Res::External { name: "Laravel\\Sanctum".into(), eco: "composer".into() });
         assert_eq!(r.resolve(&files[1], &k("DateTime")), Res::Builtin);
     }
+}
+
+/// Crates defined in the codebase: the name code imports each with (its `[lib] name`, or its package name with
+/// `-` read as `_`) mapped to its `src` folder. Only `[package]` manifests count; workspace roots have none.
+fn local_crates(root: &Path, dirs: &[String]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for d in dirs {
+        let manifest = if d == "." { root.join("Cargo.toml") } else { root.join(d).join("Cargo.toml") };
+        let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
+        if text.len() > 1 << 20 {
+            continue;
+        }
+        let (mut section, mut pkg, mut lib) = (String::new(), None, None);
+        for line in text.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                section = t.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+                continue;
+            }
+            let Some((k, v)) = t.split_once('=') else { continue };
+            if k.trim() != "name" {
+                continue;
+            }
+            let v = v.trim().trim_matches('"').to_string();
+            match section.as_str() {
+                "package" => pkg = Some(v),
+                "lib" => lib = Some(v),
+                _ => {}
+            }
+        }
+        let Some(name) = lib.or(pkg.map(|p| p.replace('-', "_"))) else { continue };
+        let src = if d == "." { "src".to_string() } else { format!("{d}/src") };
+        out.entry(name).or_insert(src);
+    }
+    out
 }
