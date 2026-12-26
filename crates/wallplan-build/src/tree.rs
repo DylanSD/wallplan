@@ -894,11 +894,29 @@ impl<'g> Builder<'g> {
             }
         }
         if how == How::Name || (how == How::Folder && part.len() > 1 && part.iter().all(|&u| self.items[u as usize].kind == Kind::Folder)) {
+            // named after its two biggest members, which says more than a letter range ("v–y"); the range
+            // still orders the groups and is kept in the summary
             let mut names: Vec<String> = part.iter().map(|&u| self.short_name(u).to_lowercase()).collect();
             names.sort();
             let (a, z) = (names.first().cloned().unwrap_or_default(), names.last().cloned().unwrap_or_default());
+            let mut by_size: Vec<u32> = part.to_vec();
+            by_size.sort_by(|x, y| {
+                let (ix, iy) = (&self.items[*x as usize], &self.items[*y as usize]);
+                iy.loc.cmp(&ix.loc).then_with(|| ix.anchor_ref.cmp(&iy.anchor_ref))
+            });
+            let name = |u: u32| -> String {
+                let it = &self.items[u as usize];
+                if it.kind == Kind::File && !it.label.is_empty() { it.label.clone() } else { self.short_name(u) }
+            };
+            let label = match part.len() {
+                0 | 1 => name_range(&a, &z),
+                2 => format!("{} and {}", name(by_size[0]), name(by_size[1])),
+                n => format!("{}, {} and {} more", name(by_size[0]), name(by_size[1]), n - 2),
+            };
+            let range = name_range(&a, &z);
             let it = &mut self.items[id as usize];
-            it.label = name_range(&a, &z);
+            it.label = label;
+            it.summary = format!("{} ({range})", it.summary);
             it.style = Some("range");
             return;
         }
