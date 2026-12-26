@@ -11,3 +11,6 @@ serde_json.workspace = true
 anyhow.workspace = true
 wallplan-health.workspace = true
 wallplan-viewer.workspace = true
+regex.workspace = true
+
+[dev-dependencies]

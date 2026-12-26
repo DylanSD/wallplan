@@ -93,8 +93,8 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut w = Writer::new(Vec::new());
-        w.record("sym", &Symbol { name: "a".into(), kind: "function".into(), line: 3, default: false }).unwrap();
-        w.record("sym", &Symbol { name: "b".into(), kind: "class".into(), line: 9, default: true }).unwrap();
+        w.record("sym", &Symbol { name: "a".into(), kind: "function".into(), line: 3, default: false, ..Default::default() }).unwrap();
+        w.record("sym", &Symbol { name: "b".into(), kind: "class".into(), line: 9, default: true, ..Default::default() }).unwrap();
         let bytes = w.into_inner().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
         assert!(text.starts_with("{\"t\":\"sym\""));

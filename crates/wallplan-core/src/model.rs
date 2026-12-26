@@ -51,13 +51,17 @@ pub struct Skipped {
 }
 
 /// A name a file defines: a function, class, constant, component.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct Symbol {
     pub name: String,
     pub kind: String,
     pub line: u32,
     #[serde(default, skip_serializing_if = "is_false")]
     pub default: bool,
+    /// Fields this type has no slot for (framework details such as middleware, sign-in rules, handler refs),
+    /// kept as they are so nothing a stage finds is lost on the way to the next.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One import statement as written, before it is resolved to a file or package.
@@ -76,10 +80,14 @@ pub struct Import {
     /// Python: `from . import x` style level, for relative imports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    /// Fields this type has no slot for (framework details such as middleware, sign-in rules, handler refs),
+    /// kept as they are so nothing a stage finds is lost on the way to the next.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A request the code can receive.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Route {
     pub method: String,
@@ -97,6 +105,10 @@ pub struct Route {
     /// Router variable / prefix holder, used to resolve mounts.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "var")]
     pub router: Option<String>,
+    /// Fields this type has no slot for (framework details such as middleware, sign-in rules, handler refs),
+    /// kept as they are so nothing a stage finds is lost on the way to the next.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A web request the code makes to a path (its own server or another repo's).
@@ -162,6 +174,10 @@ pub struct ScanFile {
     pub too_large: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extract_error: Option<String>,
+    /// Fields this type has no slot for (framework details such as middleware, sign-in rules, handler refs),
+    /// kept as they are so nothing a stage finds is lost on the way to the next.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A file → file import, after resolving.
@@ -393,9 +409,91 @@ pub struct Described {
 }
 
 // ---------------------------------------------------------------- graph (what the viewer draws)
+//
+// These match what Floorplan's build.mjs writes to graph.json field for field (the viewer reads them), plus
+// wallplan's packages: `packages` on the graph, `pkg` on files, `package` on nodes, `pkg:<dir>` link refs.
 
-/// A part of the map: a node from architecture.json, or a package.
+/// The whole built map. `schema` is `wallplan/graph@1`, `compat` is `floorplan/graph@1`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Graph {
+    pub schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compat: Option<String>,
+    pub meta: GraphMeta,
+    /// architecture.json's `project`, as written (masked).
+    pub project: serde_json::Value,
+    pub nodes: Vec<GraphNode>,
+    pub files: Vec<GraphFile>,
+    pub routes: Vec<GraphRoute>,
+    pub links: Vec<GraphLink>,
+    pub flows: Vec<GraphFlow>,
+    pub tour: Vec<GraphTourStop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent: Option<GraphRecent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<GraphHealth>,
+    #[serde(default)]
+    pub screens: Vec<serde_json::Value>,
+    /// wallplan: the packages files are grouped into (empty when architecture.json says `"packages": "off"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<Package>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphMeta {
+    pub generated_at: String,
+    pub scan_at: String,
+    pub root_name: String,
+    /// Absolute path of the codebase; `None` in shared copies.
+    pub root: Option<String>,
+    pub audience: String,
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blueprint: Option<serde_json::Value>,
+    pub repos: Vec<GraphRepo>,
+    pub counts: GraphCounts,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GraphRepo {
+    pub path: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GraphCounts {
+    pub files: u64,
+    pub loc: u64,
+    pub unassigned: u64,
+}
+
+/// Files under a node, counting its children.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NodeStats {
+    pub files: u64,
+    pub loc: u64,
+    /// lines by language (or category, for files with no language)
+    pub langs: serde_json::Map<String, serde_json::Value>,
+    pub repos: Vec<String>,
+}
+
+/// A part of the map: a node from architecture.json (or `unassigned`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct GraphNode {
     pub id: String,
     pub parent: Option<String>,
@@ -409,18 +507,25 @@ pub struct GraphNode {
     pub tags: Vec<String>,
     #[serde(default)]
     pub paths: Vec<String>,
-    /// Files assigned directly to this node (not to a child).
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub files: u64,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub loc: u64,
-    /// The package this node stands for, when it was made from one.
+    /// Outside packages (npm, pypi…) this node stands for, as globs.
+    #[serde(default)]
+    pub packages: Vec<String>,
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub stats: NodeStats,
+    /// wallplan: the package this node was made from, when it was (`pkg:<dir>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
 }
 
+/// A symbol on a file card: `[name, kind, line, default (0/1), doc]`.
+pub type GraphSymbol = (String, String, u32, u8, String);
+
 /// A file card. Keys are short because maps can hold hundreds of thousands of these.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
 pub struct GraphFile {
     /// path
     pub p: String,
@@ -428,43 +533,72 @@ pub struct GraphFile {
     pub n: String,
     /// repo
     pub r: Option<String>,
-    /// language
-    pub l: Option<String>,
+    /// language, or category when it has none
+    pub l: String,
     pub loc: u64,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     /// description
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub d: String,
+    /// true when the name and description were made up, not written by a person or agent
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
-    /// package id
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub too_large: bool,
+    /// why the description needs another look (the code changed)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub s: Option<Vec<GraphSymbol>>,
+    /// annotation from architecture.json
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    /// wallplan: the deepest package that holds this file (`pkg:<dir>`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pkg: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub symbols: Vec<Symbol>,
 }
 
+/// A route card. Flows and recent work refer to routes by index (`r:<i>`).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
 pub struct GraphRoute {
-    /// `METHOD /path`
-    pub key: String,
-    pub method: String,
-    pub path: String,
-    pub file: String,
-    pub line: u32,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// file
+    pub f: String,
+    /// method
+    pub m: String,
+    /// path
+    pub p: String,
+    /// line
+    pub l: u32,
+    /// handler
+    pub h: Option<String>,
     pub name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub d: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub framework: Option<String>,
+    pub review: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auth: Option<bool>,
+    pub doc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_because: Option<String>,
 }
 
-/// A connection. Ends are refs: `n:<node>`, `f:<path>`, `r:<METHOD /path>`, `pkg:<dir>`.
+/// A connection. Ends are refs: `n:<node>`, `f:<path>`, `pkg:<dir>`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
 pub struct GraphLink {
     pub a: String,
     pub b: String,
@@ -472,10 +606,128 @@ pub struct GraphLink {
     pub k: String,
     /// weight: how many underlying connections this one stands for
     pub w: u64,
+    /// imported names (at most 40)
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
+    pub names: Option<Vec<String>>,
+    /// `METHOD /path` of http calls, hosts, or the label from architecture.json (at most 40)
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
+    pub labels: Option<Vec<String>>,
+    /// found by matching, not declared
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inferred: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desc: Option<String>,
+    /// http calls: `[route index or null, line of the call]` (at most 80)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calls: Option<Vec<(Option<u64>, u32)>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct GraphStep {
+    /// `n:`, `f:`, `r:<i>`, `s:<file>#<i>`
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GraphFlow {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub steps: Vec<GraphStep>,
+    /// made from the map (custom-flows.json / the store), not architecture.json
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub custom: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GraphTourStop {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub title: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphRecent {
+    pub updated_at: String,
+    pub tasks: Vec<serde_json::Value>,
+    pub items: Vec<serde_json::Value>,
+}
+
+/// The Health panel: issues found across the map, and what each check had to look at.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHealth {
+    pub summary: HealthSummary,
+    pub issues: Vec<HealthIssue>,
+    /// app-wide checks that some endpoints count as protected by alone
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_wide: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub checked: Vec<HealthChecked>,
+    /// issues people marked "not a problem": `{ id, locations: ["file:line"], severity?, reason?, at? }`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed: Option<Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct HealthSummary {
+    pub high: u64,
+    pub medium: u64,
+    pub low: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct HealthLocation {
+    pub file: String,
+    pub line: u32,
+}
+
+/// One issue on the Health panel. Never holds a secret's value.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HealthIssue {
+    pub id: String,
+    pub kind: String,
+    /// high, medium, low
+    pub severity: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    /// refs of the cards it concerns
+    #[serde(default)]
+    pub items: Vec<String>,
+    /// a note per ref
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub notes: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub locations: Vec<HealthLocation>,
+    /// a prompt to hand an assistant to fix it
+    #[serde(default)]
+    pub fix: String,
+    /// anything else a check adds (steps, verify, …), kept as written
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct HealthChecked {
+    pub check: String,
+    pub label: String,
+    pub checked: bool,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub loud: bool,
 }
 
 /// Turn a node id, file path or route key into a graph ref.

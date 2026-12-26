@@ -8,3 +8,5 @@ license.workspace = true
 wallplan-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+regex.workspace = true
+fancy-regex = "0.14"
