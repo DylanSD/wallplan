@@ -20,6 +20,8 @@ pub struct ImportStats {
     pub files: u64,
     pub routes: u64,
     pub links: u64,
+    /// Items of the grouped view's tree.
+    pub tree: u64,
     pub flows: u64,
     pub tour: u64,
     pub issues: u64,
@@ -65,6 +67,10 @@ struct Resolver {
     route_keys: Vec<String>,
     /// package id → the node made from it
     node_of_pkg: HashMap<String, String>,
+    /// route key → how many routes have it (a tree ref is `r:<key>` only when it's one)
+    key_count: HashMap<String, u32>,
+    /// tree ref → its seq (routes also under `r:<key>`, the first one with that key)
+    tree_seq: HashMap<String, u32>,
 }
 
 type End = (
@@ -167,6 +173,8 @@ impl Store {
             route_file: HashMap::new(),
             route_keys: Vec::new(),
             node_of_pkg: HashMap::new(),
+            key_count: HashMap::new(),
+            tree_seq: HashMap::new(),
         };
         let empty = res.strings.id("");
         let mut screens: Vec<Value> = Vec::new();
@@ -186,7 +194,10 @@ impl Store {
             let mut ins_route =
                 tx.prepare("INSERT INTO routes(key, method, path, file, line, name, d, json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)")?;
             let mut ins_link = tx.prepare(
-                "INSERT INTO links(a, b, k, w, an, ap, ad, af, bn, bp, bd, bf, json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                "INSERT INTO links(a, b, k, w, an, ap, ad, af, bn, bp, bd, bf, json, ai, bi) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+            )?;
+            let mut ins_tree = tx.prepare(
+                "INSERT INTO tree(seq, ref, parent, type, label, summary, ord, files, loc, children, path, style) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             )?;
             let mut ins_flow =
                 tx.prepare("INSERT INTO flows_gen(id, ord, json) VALUES (?1,?2,?3)")?;
@@ -288,6 +299,7 @@ impl Store {
                                 .or_insert_with(|| f.clone());
                         }
                         res.route_keys.push(key.clone());
+                        *res.key_count.entry(key.clone()).or_default() += 1;
                         ins_route.execute(params![
                             key,
                             method,
@@ -310,6 +322,14 @@ impl Store {
                         };
                         let mut a = take(&mut m, "a");
                         let mut b = take(&mut m, "b");
+                        // the tree items the ends stand for (package rollups repeat file links: none)
+                        let seq_of = |r: &str| -> Option<i64> {
+                            if !(r.starts_with("f:") || r.starts_with("r:") || r.starts_with("n:")) {
+                                return None;
+                            }
+                            res.tree_seq.get(r).map(|&s| s as i64)
+                        };
+                        let (mut ai, mut bi) = (seq_of(&a), seq_of(&b));
                         let k = take(&mut m, "k");
                         let w = m.remove("w").and_then(|w| w.as_u64()).unwrap_or(1);
                         if let Some(c) = canon_route_ref(&a, &res.route_keys) {
@@ -317,6 +337,12 @@ impl Store {
                         }
                         if let Some(c) = canon_route_ref(&b, &res.route_keys) {
                             b = c;
+                        }
+                        if ai.is_none() {
+                            ai = seq_of(&a);
+                        }
+                        if bi.is_none() {
+                            bi = seq_of(&b);
                         }
                         let ea = res.end(&a);
                         let eb = res.end(&b);
@@ -331,9 +357,55 @@ impl Store {
                             Some(json_text(&Value::Object(m)))
                         };
                         ins_link.execute(params![
-                            a, b, k, w as i64, an, ap, ad, af, bn, bp, bd, bf, extra
+                            a, b, k, w as i64, an, ap, ad, af, bn, bp, bd, bf, extra, ai, bi
                         ])?;
                         stats.links += 1;
+                    }
+                    "tree" => {
+                        let mut r = str_of(&value, &["ref"]).unwrap_or_default().to_string();
+                        if r.is_empty() {
+                            stats.skipped += 1;
+                            continue;
+                        }
+                        let original = r.clone();
+                        // routes by their stable key when it names one route
+                        if let Some(c) = canon_route_ref(&r, &res.route_keys) {
+                            if res.key_count.get(&c[2..]).copied() == Some(1) {
+                                r = c;
+                            }
+                        }
+                        if res.tree_seq.contains_key(&r) {
+                            stats.skipped += 1;
+                            continue;
+                        }
+                        let seq = stats.tree as u32;
+                        res.tree_seq.insert(r.clone(), seq);
+                        if original != r {
+                            res.tree_seq.entry(original).or_insert(seq);
+                        }
+                        if let Some(c) = canon_route_ref(&r, &res.route_keys) {
+                            res.tree_seq.entry(c).or_insert(seq);
+                        }
+                        let parent = str_of(&value, &["parent"]).filter(|p| !p.is_empty()).map(|p| {
+                            canon_route_ref(p, &res.route_keys)
+                                .filter(|c| res.key_count.get(&c[2..]).copied() == Some(1))
+                                .unwrap_or_else(|| p.to_string())
+                        });
+                        ins_tree.execute(params![
+                            seq as i64,
+                            r,
+                            parent,
+                            str_of(&value, &["type"]).unwrap_or("group"),
+                            str_of(&value, &["label"]).unwrap_or(""),
+                            str_of(&value, &["summary"]).unwrap_or(""),
+                            u64_of(&value, &["order"]).unwrap_or(0) as i64,
+                            u64_of(&value, &["files"]).unwrap_or(0) as i64,
+                            u64_of(&value, &["loc"]).unwrap_or(0) as i64,
+                            u64_of(&value, &["children"]).unwrap_or(0) as i64,
+                            str_of(&value, &["path"]),
+                            str_of(&value, &["style"]),
+                        ])?;
+                        stats.tree += 1;
                     }
                     "flow" => {
                         canon_steps(&mut value, &res.route_keys);
@@ -516,6 +588,8 @@ fn finish(tx: &Transaction, stats: &mut ImportStats) -> Result<()> {
         }
     }
 
+    tree_intervals(tx)?;
+
     tx.execute(
         "INSERT INTO links_nn(an, bn, k, w, n) SELECT an, bn, k, SUM(w), COUNT(*) FROM links
          WHERE an IS NOT NULL AND bn IS NOT NULL AND an <> bn GROUP BY an, bn, k",
@@ -529,6 +603,65 @@ fn finish(tx: &Transaction, stats: &mut ImportStats) -> Result<()> {
         }
     }
     let _ = stats;
+    Ok(())
+}
+
+/// The tree's pre-order numbers, subtree ends and depths (`pre`, `hi`, `depth`); items whose parent is missing
+/// hang off the root.
+fn tree_intervals(tx: &Transaction) -> Result<()> {
+    let rows: Vec<(i64, String, Option<String>, i64)> = {
+        let mut st = tx.prepare("SELECT seq, ref, parent, ord FROM tree ORDER BY seq")?;
+        let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        r.collect::<rusqlite::Result<_>>()?
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let at: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, r)| (r.1.as_str(), i)).collect();
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    let mut roots: Vec<usize> = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        match r.2.as_deref().and_then(|p| at.get(p)).filter(|&&p| p != i) {
+            Some(&p) => kids[p].push(i),
+            None => roots.push(i),
+        }
+    }
+    for k in kids.iter_mut() {
+        k.sort_by_key(|&i| (rows[i].3, i));
+    }
+    let mut pre = vec![i64::MAX; rows.len()];
+    let mut hi = vec![0i64; rows.len()];
+    let mut depth = vec![0i64; rows.len()];
+    let mut n = 0i64;
+    // the first root is the tree's root; any other parentless items go under it
+    let top = roots[0];
+    let extra: Vec<usize> = roots[1..].to_vec();
+    kids[top].extend(extra);
+    let mut stack: Vec<(usize, bool)> = vec![(top, false)];
+    while let Some((i, done)) = stack.pop() {
+        if done {
+            hi[i] = n;
+            continue;
+        }
+        if pre[i] != i64::MAX {
+            continue; // a cycle
+        }
+        pre[i] = n;
+        n += 1;
+        stack.push((i, true));
+        for &c in kids[i].iter().rev() {
+            if pre[c] == i64::MAX {
+                depth[c] = depth[i] + 1;
+                stack.push((c, false));
+            }
+        }
+    }
+    let mut up = tx.prepare("UPDATE tree SET pre=?2, hi=?3, depth=?4 WHERE seq=?1")?;
+    for (i, r) in rows.iter().enumerate() {
+        if pre[i] != i64::MAX {
+            up.execute(params![r.0, pre[i], hi[i], depth[i]])?;
+        }
+    }
     Ok(())
 }
 
@@ -565,6 +698,7 @@ pub fn graph_json_records(g: Value) -> Vec<Record> {
         ("packages", "package"),
         ("files", "file"),
         ("routes", "route"),
+        ("tree", "tree"),
         ("links", "link"),
         ("flows", "flow"),
         ("tour", "tour"),

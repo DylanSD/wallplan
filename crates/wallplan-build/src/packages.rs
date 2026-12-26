@@ -327,12 +327,14 @@ pub fn init_architecture(scan: &Scan) -> Architecture {
         out
     };
     let mut parts = children_of(".");
-    // too few: open up the biggest part
+    let total = code.len() as u64;
+    // too few, or one part holding most of the code (over 60%): open up the biggest part
     for _ in 0..4 {
-        if parts.len() >= 3 {
+        parts.sort_by_key(|a| std::cmp::Reverse(a.files));
+        let lopsided = parts.first().is_some_and(|b| b.files * 10 > total * 6);
+        if parts.len() >= 3 && !lopsided {
             break;
         }
-        parts.sort_by_key(|a| std::cmp::Reverse(a.files));
         let Some(big) = parts.first() else { break };
         let inner = children_of(&big.dir);
         if inner.len() < 2 {
@@ -480,5 +482,29 @@ mod tests {
         let ids: Vec<&str> = a.nodes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, ["a", "b", "c", "top-level"]);
         assert_eq!(a.nodes[0].paths, ["crates/a/**"]);
+    }
+
+    #[test]
+    fn init_opens_a_part_holding_most_of_the_code() {
+        // libs/big holds 8 of 10 files: its packages become the parts
+        let mut s = scan();
+        s.files = vec![
+            file("libs/big/core/a.py", 1),
+            file("libs/big/core/b.py", 1),
+            file("libs/big/core/c.py", 1),
+            file("libs/big/community/a.py", 1),
+            file("libs/big/community/b.py", 1),
+            file("libs/big/community/c.py", 1),
+            file("libs/big/text/a.py", 1),
+            file("libs/big/text/b.py", 1),
+            file("tools/x.py", 1),
+            file("web/x.py", 1),
+        ];
+        s.edges = vec![];
+        s.packages = vec![pkg("libs/big", None), pkg("libs/big/core", Some("libs/big")), pkg("libs/big/community", Some("libs/big")), pkg("libs/big/text", Some("libs/big")), pkg("tools", None), pkg("web", None)];
+        let a = init_architecture(&s);
+        let mut ids: Vec<&str> = a.nodes.iter().map(|n| n.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["community", "core", "text", "tools", "web"]);
     }
 }

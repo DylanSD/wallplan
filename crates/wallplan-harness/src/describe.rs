@@ -32,7 +32,8 @@ pub fn instructions(reads_code: bool) -> String {
     } else {
         l.push("Work from the worksheet alone.");
     }
-    l.push("Reply with JSON only: {\"files\": {\"<path>\": {\"name\", \"description\"}}, \"routes\": {\"<METHOD /path>\": {\"name\", \"description\"}}}, with exactly the paths and routes of the skeleton given.");
+    l.push("Groups (a `groups` section, keyed by group ref) gather several files or folders on the map: name each in 1-4 plain words for what its members do together, and describe it in one sentence.");
+    l.push("Reply with JSON only: {\"files\": {\"<path>\": {\"name\", \"description\"}}, \"routes\": {\"<METHOD /path>\": {\"name\", \"description\"}}, \"groups\": {\"<group ref>\": {\"name\", \"description\"}}}, with exactly the keys of the skeleton given.");
     l.join("\n")
 }
 
@@ -44,7 +45,7 @@ pub fn prompt(ws: &Worksheet) -> String {
 
 fn strip_review(d: &Descriptions) -> Descriptions {
     let clean = |m: &std::collections::BTreeMap<String, Described>| m.iter().map(|(k, v)| (k.clone(), Described { review: None, ..v.clone() })).collect();
-    Descriptions { files: clean(&d.files), routes: clean(&d.routes) }
+    Descriptions { files: clean(&d.files), routes: clean(&d.routes), groups: clean(&d.groups) }
 }
 
 /// A JSON Schema with exactly the skeleton's keys, so structured engines can't skip or invent entries.
@@ -55,9 +56,14 @@ pub fn schema(skel: &Descriptions) -> Value {
         json!({ "type": "object", "properties": props, "required": keys })
     };
     let mut props = Map::new();
-    props.insert("files".into(), obj(skel.files.keys().collect()));
+    if !skel.files.is_empty() || (skel.routes.is_empty() && skel.groups.is_empty()) {
+        props.insert("files".into(), obj(skel.files.keys().collect()));
+    }
     if !skel.routes.is_empty() {
         props.insert("routes".into(), obj(skel.routes.keys().collect()));
+    }
+    if !skel.groups.is_empty() {
+        props.insert("groups".into(), obj(skel.groups.keys().collect()));
     }
     let req: Vec<&String> = props.keys().collect();
     json!({ "type": "object", "properties": props, "required": req })
@@ -82,9 +88,9 @@ pub fn parse(text: &str, skel: &Descriptions) -> anyhow::Result<Descriptions> {
         }
         out
     };
-    let d = Descriptions { files: pick("files", &skel.files), routes: pick("routes", &skel.routes) };
-    if d.files.is_empty() && d.routes.is_empty() && !(skel.files.is_empty() && skel.routes.is_empty()) {
-        bail!("the reply described none of the worksheet's files or routes");
+    let d = Descriptions { files: pick("files", &skel.files), routes: pick("routes", &skel.routes), groups: pick("groups", &skel.groups) };
+    if d.files.is_empty() && d.routes.is_empty() && d.groups.is_empty() && !(skel.files.is_empty() && skel.routes.is_empty() && skel.groups.is_empty()) {
+        bail!("the reply described none of the worksheet's files, routes or groups");
     }
     Ok(d)
 }
@@ -94,6 +100,7 @@ pub fn merge(existing: &Descriptions, new: &Descriptions) -> Descriptions {
     let mut d = existing.clone();
     d.files.extend(new.files.clone());
     d.routes.extend(new.routes.clone());
+    d.groups.extend(new.groups.clone());
     d
 }
 
@@ -101,7 +108,8 @@ pub fn merge(existing: &Descriptions, new: &Descriptions) -> Descriptions {
 pub fn missing(skel: &Descriptions, got: &Descriptions) -> Vec<String> {
     let f = skel.files.keys().filter(|k| got.files.get(*k).is_none_or(|e| e.description.is_empty()));
     let r = skel.routes.keys().filter(|k| got.routes.get(*k).is_none_or(|e| e.description.is_empty()));
-    f.chain(r).cloned().collect()
+    let g = skel.groups.keys().filter(|k| got.groups.get(*k).is_none_or(|e| e.description.is_empty()));
+    f.chain(r).chain(g).cloned().collect()
 }
 
 /// Run one worksheet through `engine` (read-only, in `cwd`), streaming events to `tx`.

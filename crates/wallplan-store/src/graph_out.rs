@@ -258,6 +258,37 @@ impl Store {
             let k: String = r.get(0)?;
             f("route", patch(r.get(1)?, &format!("r:{k}"), file_fields))?;
         }
+        let mut st = self.conn.prepare(
+            "SELECT ref, parent, type, label, summary, ord, files, loc, children, path, style FROM tree ORDER BY seq",
+        )?;
+        let mut q = st.query([])?;
+        while let Some(r) = q.next()? {
+            let rf: String = r.get(0)?;
+            let parent: Option<String> = r.get(1)?;
+            let e = edits.get(&rf);
+            let pick = |keys: [&str; 2], dflt: String| -> String {
+                e.and_then(|m| keys.iter().find_map(|k| m.get(*k)).cloned()).unwrap_or(dflt)
+            };
+            let mut m = Map::new();
+            m.insert("ref".into(), Value::String(to_idx(&rf).unwrap_or(rf.clone())));
+            m.insert("parent".into(), parent.map(|p| Value::String(to_idx(&p).unwrap_or(p))).unwrap_or(Value::Null));
+            m.insert("type".into(), Value::String(r.get(2)?));
+            m.insert("label".into(), Value::String(pick(["label", "name"], r.get(3)?)));
+            let summary = pick(["summary", "description"], r.get(4)?);
+            if !summary.is_empty() {
+                m.insert("summary".into(), Value::String(summary));
+            }
+            for (i, k) in [(5, "order"), (6, "files"), (7, "loc"), (8, "children")] {
+                m.insert(k.into(), json!(r.get::<_, i64>(i)?));
+            }
+            if let Some(p) = r.get::<_, Option<String>>(9)? {
+                m.insert("path".into(), Value::String(p));
+            }
+            if let Some(st) = r.get::<_, Option<String>>(10)? {
+                m.insert("style".into(), Value::String(st));
+            }
+            f("tree", Body::Val(Value::Object(m)))?;
+        }
         let mut st = self
             .conn
             .prepare("SELECT a, b, k, w, json FROM links ORDER BY id")?;
@@ -339,6 +370,7 @@ impl Store {
             "file" => "files",
             "route" => "routes",
             "link" => "links",
+            "tree" => "tree",
             "flow" => "flows",
             "tour" => "tour",
             "screen" => "screens",
@@ -499,6 +531,8 @@ impl Store {
                 "loc": count("SELECT COALESCE(SUM(loc),0) FROM files")?,
                 "routes": count("SELECT COUNT(*) FROM routes")?,
                 "links": count("SELECT COUNT(*) FROM links")?,
+                "tree": count("SELECT COUNT(*) FROM tree")?,
+                "groups": count("SELECT COUNT(*) FROM tree WHERE type = 'group'")?,
                 "comments": count("SELECT COUNT(*) FROM comments WHERE parent_id IS NULL AND resolved_at IS NULL")?,
                 "edits": edits.len(),
                 "orphanEdits": edits.iter().filter(|e| e.orphan).count(),
@@ -510,6 +544,8 @@ impl Store {
             "health": self.health_value(true)?,
             "tour": self.tour()?,
             "flows": self.all_flows()?,
+            // the grouped view: whether `/api/view` can answer, and the most children any item has
+            "view": { "tree": count("SELECT COUNT(*) FROM tree")? > 0, "maxChildren": count("SELECT COALESCE(MAX(children),0) FROM tree")? },
         }))
     }
 }

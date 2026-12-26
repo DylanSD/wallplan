@@ -5,7 +5,8 @@
 //! - **generated** (`meta`, `nodes`, `packages`, `files`, `routes`, `links`, `flows_gen`, `tour`,
 //!   `health_issues`, plus the derived `node_anc`, `pkg_anc`, `links_nn`): replaced as a whole, in one
 //!   transaction, every time a graph is imported ([`Store::import_graph`]).
-//! - **user** (`comments`, `edits`, `positions`, `flows_user`, `dismissals`, `history`, `settings`): what
+//! - **user** (`comments`, `edits`, `positions`, `flows_user`, `dismissals`, `history`, `settings`,
+//!   `view_state`): what
 //!   people do on the map. Never touched by an import. Every change is written to `history` so it can be undone.
 //!
 //! Boards ([`Store::board`]) are what the viewer draws one level at a time: the cards inside a node, package
@@ -18,7 +19,9 @@ mod legacy;
 mod schema;
 mod user;
 mod util;
+mod view;
 
+pub use view::{View, ViewItem, ViewLink, ViewTimings};
 pub use board::{Board, BoardLink, Card, Crumb, Pos};
 pub use import::{graph_json_records, ImportStats};
 pub use user::{Comment, Dismissal, Edit, HistoryEntry, SearchHit};
@@ -34,6 +37,8 @@ pub struct Store {
     /// Who user changes are recorded as in `history` (default `"user"`; the server sets `"browser"`, agents
     /// may set their name).
     pub actor: String,
+    /// The tree and link ends in memory for [`Store::view`], loaded on first use and again after an import.
+    pub(crate) view_index: std::cell::RefCell<Option<std::sync::Arc<view::ViewIndex>>>,
 }
 
 impl Store {
@@ -51,6 +56,7 @@ impl Store {
             conn,
             path: path.to_path_buf(),
             actor: "user".into(),
+            view_index: Default::default(),
         };
         let fresh = store.setup()?;
         if fresh {
@@ -70,6 +76,7 @@ impl Store {
             conn,
             path: PathBuf::from(":memory:"),
             actor: "user".into(),
+            view_index: Default::default(),
         };
         store.setup()?;
         Ok(store)

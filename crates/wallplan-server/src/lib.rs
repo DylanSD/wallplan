@@ -207,6 +207,15 @@ pub async fn start_with_idle(opts: ServeOptions, idle: Duration) -> Result<Runni
 
     tokio::spawn(watch_changes(app.clone()));
     tokio::spawn(idle_watch(app.clone(), idle));
+    // the grouped view's index in memory before the page asks for it
+    {
+        let a = app.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Ok(s) = a.store.lock() {
+                let _ = s.warm_view();
+            }
+        });
+    }
 
     let router = api::router(app.clone());
     let token = app.token.clone();

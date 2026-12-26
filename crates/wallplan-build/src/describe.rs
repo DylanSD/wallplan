@@ -35,6 +35,8 @@ pub struct Worksheet {
     pub parts: usize,
     pub files: usize,
     pub routes: usize,
+    /// groups of the grouped view to name (the `groups` worksheets)
+    pub groups: usize,
     pub loc: u64,
     pub worksheet: String,
     pub descriptions: String,
@@ -508,7 +510,112 @@ pub fn describe_worksheets(opts: &BuildOptions, d: &DescribeOptions, graph: &Gra
                 parts,
                 files: chunk.len(),
                 routes: route_count,
+                groups: 0,
                 loc: chunk.iter().map(|f| f.loc).sum(),
+                worksheet: rel(&ws_file),
+                descriptions: rel(&desc_file),
+            });
+        }
+    }
+
+    // ---------- groups of the grouped view: a name and a sentence each ----------
+    {
+        let tree = &graph.tree;
+        let by_ref: HashMap<&str, &wallplan_core::model::TreeItem> = tree.iter().map(|t| (t.reference.as_str(), t)).collect();
+        let mut kids: HashMap<&str, Vec<&wallplan_core::model::TreeItem>> = HashMap::new();
+        for t in tree {
+            if let Some(p) = &t.parent {
+                kids.entry(p.as_str()).or_default().push(t);
+            }
+        }
+        let depth = |t: &wallplan_core::model::TreeItem| {
+            let mut d = 0;
+            let mut p = t.parent.as_deref();
+            while let Some(x) = p {
+                d += 1;
+                p = by_ref.get(x).and_then(|t| t.parent.as_deref());
+            }
+            d
+        };
+        let mut groups: Vec<(usize, &wallplan_core::model::TreeItem)> = tree
+            .iter()
+            .filter(|t| t.kind == "group" && (d.all || t.style.as_deref() != Some("named")))
+            .map(|t| (depth(t), t))
+            .collect();
+        // the top of the map first: those are seen most
+        groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.reference.cmp(&b.1.reference)));
+        let chunks: Vec<&[(usize, &wallplan_core::model::TreeItem)]> = groups.chunks(max_files).collect();
+        let parts = chunks.len();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let key = if parts > 1 { format!("groups--{}", i + 1) } else { "groups".to_string() };
+            let desc_file = desc_dir.join(format!("{key}.json"));
+            let mut out: Vec<String> = vec![];
+            out.push(format!("# Worksheet {key}: groups on the map{}", if parts > 1 { format!(" (part {}/{parts})", i + 1) } else { String::new() }));
+            out.push(format!("Audience: {audience}. Write in {style}"));
+            out.push(format!("Write to: {map_name}/descriptions/{key}.json (a skeleton is already there; fill in every \"description\", improve every \"name\")."));
+            out.push("The map never shows more than a few things at a time, so it gathers files, folders and parts that belong together into groups. Name each group in 1-4 plain words for what its members do together (not a list of them), and say in one sentence what the group is for. The name is shown on the card instead of the made-up one.".into());
+            out.push(String::new());
+            for (_, g) in chunk.iter() {
+                let mut trail = vec![];
+                let mut p = g.parent.as_deref();
+                while let Some(x) = p {
+                    if let Some(t) = by_ref.get(x) {
+                        if t.kind != "root" {
+                            trail.push(t.label.clone());
+                        }
+                        p = t.parent.as_deref();
+                    } else {
+                        break;
+                    }
+                }
+                trail.reverse();
+                out.push(format!("## {}", g.reference));
+                out.push(format!("now called: {} ({})", g.label, g.summary));
+                if !trail.is_empty() {
+                    out.push(format!("inside: {}", trail.join(" › ")));
+                }
+                out.push("holds:".into());
+                let members = kids.get(g.reference.as_str()).cloned().unwrap_or_default();
+                for m in members.iter().take(12) {
+                    let what = match m.kind.as_str() {
+                        "file" => {
+                            let f = m.reference.strip_prefix("f:").and_then(|p| file_by_path.get(p));
+                            match f {
+                                Some(f) if !f.d.is_empty() => format!("{} — {}", f.p, f.d),
+                                Some(f) => f.p.clone(),
+                                None => m.label.clone(),
+                            }
+                        }
+                        "group" => format!("a group, now called {} ({})", m.label, m.summary),
+                        k => format!("{k} {}{}", m.label, if m.summary.is_empty() { String::new() } else { format!(" — {}", m.summary) }),
+                    };
+                    out.push(format!("  - {what}"));
+                }
+                if members.len() > 12 {
+                    out.push(format!("  - … and {} more", members.len() - 12));
+                }
+                out.push(String::new());
+            }
+            let ws_file = ws_dir.join(format!("{key}.md"));
+            fs::write(&ws_file, out.join("\n"))?;
+            let existing = read_json(&desc_file).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
+            let mut gm: Map<String, Value> = existing.get("groups").and_then(Value::as_object).cloned().unwrap_or_default();
+            for (_, g) in chunk.iter() {
+                if !gm.get(&g.reference).is_some_and(|v| !v.is_null()) {
+                    gm.insert(g.reference.clone(), json!({ "name": g.label, "description": "" }));
+                }
+            }
+            fs::write(&desc_file, serde_json::to_string_pretty(&json!({ "groups": gm }))? + "\n")?;
+            index.push(Worksheet {
+                key: key.clone(),
+                node: "Groups on the map".into(),
+                node_id: String::new(),
+                part: (parts > 1).then_some(i + 1),
+                parts,
+                files: 0,
+                routes: 0,
+                groups: chunk.len(),
+                loc: chunk.iter().map(|(_, g)| g.loc).sum(),
                 worksheet: rel(&ws_file),
                 descriptions: rel(&desc_file),
             });
@@ -517,18 +624,19 @@ pub fn describe_worksheets(opts: &BuildOptions, d: &DescribeOptions, graph: &Gra
 
     index.sort_by(|a, b| b.files.cmp(&a.files).then_with(|| a.key.cmp(&b.key)));
     let (tf, tr) = index.iter().fold((0, 0), |(f, r), w| (f + w.files, r + w.routes));
+    let tg: usize = index.iter().map(|w| w.groups).sum();
     let result = json!({
         "schema": "floorplan/describe-result@1", "ok": true, "nothingToDo": index.is_empty(), "audience": audience,
         "style": format!("Audience: {audience}. Write in {style}"),
         "worksheetsDir": rel(&ws_dir), "descriptionsDir": rel(&desc_dir),
-        "totals": { "worksheets": index.len(), "files": tf, "routes": tr },
+        "totals": { "worksheets": index.len(), "files": tf, "routes": tr, "groups": tg },
         "worksheets": index,
     });
     let mut report: Vec<String> = vec![];
     if index.is_empty() {
         report.push("✓ Every file and route already has a description. Use --all to regenerate worksheets for everything.".into());
     } else {
-        report.push(format!("{} worksheet(s) in {map_name}/.cache/worksheets/ covering {tf} files and {tr} routes still to describe.", index.len()));
+        report.push(format!("{} worksheet(s) in {map_name}/.cache/worksheets/ covering {tf} files, {tr} routes and {tg} groups still to describe.", index.len()));
         report.push(format!("Each has a matching skeleton in {map_name}/descriptions/<key>.json. Fill those in, then run wallplan build."));
         report.push(format!("Audience: {audience}. Write in {style}\n"));
         report.push(format!("{:<34}{:>6}{:>8}{:>8}  module", "key", "files", "routes", "loc"));

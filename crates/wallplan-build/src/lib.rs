@@ -13,6 +13,9 @@ pub mod names;
 mod output;
 mod packages;
 mod refresh;
+#[doc(hidden)]
+pub mod synth;
+pub mod tree;
 mod util;
 
 pub use build::{build, build_from, BuildOptions, BuildOutput, EDGE_KINDS, INLINE_LIMIT, NODE_KINDS};
@@ -20,4 +23,5 @@ pub use describe::{describe_worksheets, DescribeOptions, DescribeOutput, Workshe
 pub use output::{read_graph, write_graph_ndjson, write_outputs, Written};
 pub use packages::init_architecture;
 pub use refresh::{refresh, RefreshOutput};
+pub use tree::{build_tree, tree_stats, TreeOptions, TreeStats};
 pub use util::now_iso;

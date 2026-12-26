@@ -96,6 +96,8 @@ pub(crate) fn router(app: Arc<App>) -> Router {
         .route("/api/meta", get(meta))
         .route("/api/status", get(status))
         .route("/api/board", get(board))
+        .route("/api/view", post(view))
+        .route("/api/view-state", get(view_state_get).post(view_state_set))
         .route("/api/graph.ndjson", get(graph_ndjson))
         .route("/api/file", get(file))
         .route("/api/search", get(search))
@@ -294,6 +296,46 @@ async fn board(State(app): State<Arc<App>>, Query(q): Q) -> ApiResult {
             .collect(),
     );
     out(&app, v).await
+}
+
+fn str_list(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).take(10_000).collect())
+        .unwrap_or_default()
+}
+
+/// The grouped view: `{root, open, reveal?}` → `{root, crumbs, items, links, open}` (docs/rust/VIEW.md).
+async fn view(State(app): State<Arc<App>>, body: Bytes) -> ApiResult {
+    let b = body_json(&body);
+    let root = s(&b, "root").filter(|r| !r.is_empty());
+    let open = str_list(b.get("open"));
+    let reveal = s(&b, "reveal").filter(|r| !r.is_empty());
+    let v = with_store(&app, move |s| s.view(root.as_deref(), &open, reveal.as_deref())).await?;
+    let ms = (v.timings.total_ms * 10.0).round() / 10.0;
+    let mut v = serde_json::to_value(&v).map_err(anyhow::Error::from)?;
+    v["ms"] = json!(ms); // how long the store took
+    out(&app, v).await
+}
+
+/// The cards left open on a zoom target: `?root=` (none for the top) → `{root, open}` (`open` null when
+/// nothing was saved).
+async fn view_state_get(State(app): State<Arc<App>>, Query(q): Q) -> ApiResult {
+    let root = q.get("root").cloned().filter(|r| !r.is_empty() && r != "root");
+    let r2 = root.clone();
+    let open = with_store(&app, move |s| s.view_state(r2.as_deref())).await?;
+    out(&app, json!({ "root": root, "open": open })).await
+}
+
+/// `{root, open}`: save the open cards of a zoom target (an empty list clears it). Not in undo history.
+async fn view_state_set(State(app): State<Arc<App>>, body: Bytes) -> ApiResult {
+    let b = body_json(&body);
+    let root = s(&b, "root").filter(|r| !r.is_empty() && r != "root");
+    if !b.get("open").is_some_and(Value::is_array) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "open must be a list of refs".into()));
+    }
+    let open = str_list(b.get("open"));
+    with_store(&app, move |s| s.set_view_state(root.as_deref(), &open)).await?;
+    ok(json!({ "ok": true }))
 }
 
 /// Bytes written on a blocking thread, sent on as body chunks of about 64 KB.

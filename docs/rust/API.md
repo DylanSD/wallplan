@@ -14,6 +14,8 @@ whatever the content type says. Errors are `{"error": "<message>"}` with 400 or 
 | `pkg:<dir>` | package (its id). Board ref `pkg:<dir>@n:<node>` = only that node's files in the package |
 | `d:<scope>\|<folder>` | folder chip on board `<scope>` (`n:<id>`, `pkg:…`, `root`), e.g. `d:n:big\|big/a` |
 | `f:<path>` | file |
+| `g:<parent ref>\|<anchor ref>` | group of the grouped view (`g:root\|role:<role>` for the top-level role groups). Takes comments, edits (`label`, `summary`) and positions like any card |
+| `root` | the top of the grouped view's tree |
 | `r:<index>` | route, by its index in the graph's routes (as Floorplan and the viewer name them). Every response uses `r:<index>`; a translated object also carries `"key": "METHOD /path"`. The store keeps user data (comments, edits, flows, positions) under the stable `r:<METHOD /path>`, so it survives rebuilds that renumber routes; both forms are accepted on input |
 
 ## GET /api/meta
@@ -79,11 +81,59 @@ Links: `w` = sum of the underlying file-level weights, `n` = how many links; one
 the board are not included. Boards: a node's own files are drawn as package cards when they sit in packages below
 the package that holds all of them; the rest one by one, or in folder chips when more than 24 (Floorplan's rule).
 
+## The grouped view (docs/rust/VIEW.md)
+
+### Tree records (graph.ndjson `t:"tree"`, graph.json `tree:[…]`)
+
+DFS pre-order, parents before children, after the routes and before the links; `end` counts them as `tree`.
+
+```json
+{"t":"tree","ref":"g:n:api|f:api/main.rs","parent":"n:api","type":"group","label":"main.rs and 6 more",
+ "summary":"7 files, 420 lines: Main, Db, …","order":0,"files":7,"loc":420,"children":3,"style":"anchor"}
+```
+
+`type`: `root` (one, ref `root`), `node`, `external`, `package`, `folder`, `group`, `file`, `route`. `parent` is null only
+for the root. `order` is the place among siblings; `files`/`loc` count everything below; `children` the direct ones
+(never more than `view.maxPerLevel`, default 7; a group has at least 2). `path` on packages and folders; `style` on groups
+(and folders): `folder` (members share a folder), `anchor` ("X and N more"), `range` ("a–f"), `role` (top-level role
+group), `named` (from descriptions/*.json `"groups"`). Ref forms: `n:<id>`, `pkg:<dir>` (or `pkg:<dir>@n:<id>` when a
+package is spread over nodes), `d:<n:id or root>|<folder>`, `f:<path>`, `r:<index>`, `g:…`. Graphs without tree
+records (older builds) import fine; `/api/view` then answers 400 "no tree in this map yet: rebuild it…".
+
+### POST /api/view
+
+Request `{root: ref|null, open: [ref], reveal?: ref}`: `root` is the zoom target (null = the top); `open` the cards
+expanded in place; `reveal` opens every ancestor of that ref below `root` so it is on screen.
+
+```json
+{"root": Card|null,
+ "crumbs": [{"ref": null, "open": null, "label": "Shop"}, {"ref": "n:api", "open": "n:api", "label": "API"}],
+ "items": [Card + {"parent": "n:api"|null, "depth": 0, "isOpen": true, "expandable": true}],
+ "links": [{"a": ref, "b": ref, "k": "import"|"http"|…, "w": 12, "n": 3}],
+ "open": [ref], "ms": 4.2}
+```
+
+`items` are the root's children, each followed (in tree order) by its own children when it is open, recursively;
+`parent` is the open card it is drawn inside (null at the top level). Card is the `/api/board` card: `type` is the tree
+type, `children` the tree's direct children, `open` = its ref when expandable, edits/comments/`pos` (positions of board
+`root` when zoomed out, else of the root ref) applied; a group's `kind` is its `style`. `links` are all file-level links
+with both ends inside the root, each end lifted to its deepest visible card; links within one card are dropped; direction is kept
+(a → b as in the graph); `w` sums the weights, `n` counts the file-level links, per (a, b, k). Package roll-up links
+are not used (they'd count twice). `open` echoes the opened cards actually on screen (unknown, hidden or leaf refs dropped).
+404 for an unknown `root`. Typical: < 5 ms for 200k files / 1M links once the index is in memory (loaded at start and
+after each re-import, ~0.5 s at that size).
+
+### GET/POST /api/view-state
+
+GET `?root=<ref>` (none or `root` = the top) → `{root, open: [ref]|null}` (null when nothing was saved; refs the tree no
+longer has are dropped). POST `{root, open: [ref]}` saves the cards left open on that zoom target (an empty list clears
+it) → `{ok}`; 400 if `open` is not a list. Kept in the store's `view_state` table, survives rebuilds, not in undo history.
+
 ## Other endpoints
 
 | endpoint | request | response |
 |---|---|---|
-| GET `/graph.ndjson` | | `application/x-ndjson`, streamed: `meta`, `node`, `package`, `file`, `route`, `link`, `flow` (incl. the person's, `custom:true`), `tour`, `health` (with `dismissed`), `screen`, `end` |
+| GET `/graph.ndjson` | | `application/x-ndjson`, streamed: `meta`, `node`, `package`, `file`, `route`, `tree`, `link`, `flow` (incl. the person's, `custom:true`), `tour`, `health` (with `dismissed`), `screen`, `end` |
 | GET `/file?path=` | | `{card, routes:[Card], crumbs, out:[link], in:[link]}` (file-level links with their extra fields, ≤2000 each) |
 | GET `/search?q=&limit=` | | `{results:[{ref, type, label, summary, path?, node?, parent, key? (routes)}]}` |
 | GET `/comments?ref=&open=1` | | `{comments:[{id, ref, parent_id, author, body, created_at, updated_at, resolved_at}]}` flat, each root followed by its replies; all refs when no ref |

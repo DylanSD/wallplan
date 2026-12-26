@@ -484,6 +484,7 @@ impl Store {
                WHEN e.ref LIKE 'f:%' THEN EXISTS(SELECT 1 FROM files WHERE path = substr(e.ref, 3))
                WHEN e.ref LIKE 'r:%' THEN EXISTS(SELECT 1 FROM routes WHERE key = substr(e.ref, 3))
                WHEN e.ref LIKE 'pkg:%' THEN EXISTS(SELECT 1 FROM packages WHERE id = e.ref)
+               WHEN e.ref LIKE 'g:%' THEN EXISTS(SELECT 1 FROM tree WHERE ref = e.ref)
                ELSE 1 END
              FROM edits e ORDER BY e.ref, e.field",
         )?;
@@ -995,6 +996,9 @@ impl Store {
     /// The card of any node, package, file or route ref (edits applied), without board context.
     pub fn card_for(&self, r: &str) -> Result<Option<crate::Card>> {
         let r = self.canon_ref(r)?;
+        if r.starts_with("g:") {
+            return self.tree_card_for(&r);
+        }
         let b = if r.starts_with("n:")
             || r.starts_with("f:")
             || r.starts_with("pkg:")
@@ -1019,6 +1023,9 @@ impl Store {
         } else {
             None
         };
+        if b.is_none() {
+            return self.tree_card_for(&r);
+        }
         Ok(b)
     }
 

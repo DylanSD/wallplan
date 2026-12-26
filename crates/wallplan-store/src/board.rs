@@ -191,7 +191,7 @@ struct Layout {
     chips: BTreeMap<String, (String, u64, u64)>,
 }
 
-type Edits = HashMap<String, HashMap<String, String>>;
+pub(crate) type Edits = HashMap<String, HashMap<String, String>>;
 
 fn segs(dir: &str) -> Vec<&str> {
     if dir.is_empty() {
@@ -241,7 +241,7 @@ fn chip(scope_key: &str, groups: &[Group], idx: &[usize], lay: &mut Layout) {
     }
 }
 
-fn apply_edits(card: &mut Card, edits: &Edits) {
+pub(crate) fn apply_edits(card: &mut Card, edits: &Edits) {
     let Some(m) = edits.get(&card.r#ref) else {
         return;
     };
@@ -267,7 +267,7 @@ fn apply_edits(card: &mut Card, edits: &Edits) {
     }
 }
 
-fn parse_json(s: &str) -> Option<Value> {
+pub(crate) fn parse_json(s: &str) -> Option<Value> {
     serde_json::from_str(s).ok()
 }
 
@@ -291,7 +291,7 @@ impl Store {
         Ok(out)
     }
 
-    fn open_threads(&self) -> Result<HashMap<String, u64>> {
+    pub(crate) fn open_threads(&self) -> Result<HashMap<String, u64>> {
         let mut st = self
             .conn
             .prepare_cached("SELECT ref, COUNT(*) FROM comments WHERE parent_id IS NULL AND resolved_at IS NULL GROUP BY ref")?;
@@ -455,21 +455,21 @@ impl Store {
         }
     }
 
-    fn node_card(&self, id: &str) -> Result<Option<Card>> {
+    pub(crate) fn node_card(&self, id: &str) -> Result<Option<Card>> {
         let mut st = self.conn.prepare_cached(
             "SELECT id, label, kind, summary, tfiles, tloc, json, files, (SELECT COUNT(*) FROM nodes c WHERE c.parent = n.id) FROM nodes n WHERE id = ?1",
         )?;
         Ok(st.query_row([id], node_row).optional()?)
     }
 
-    fn file_card(&self, path: &str) -> Result<Option<Card>> {
+    pub(crate) fn file_card(&self, path: &str) -> Result<Option<Card>> {
         let mut st = self.conn.prepare_cached(
             "SELECT path, name, d, lang, loc, json, (SELECT COUNT(*) FROM routes r WHERE r.file = f.path) FROM files f WHERE path = ?1",
         )?;
         Ok(st.query_row([path], file_row).optional()?)
     }
 
-    fn package_card(&self, id: &str, files: u64, loc: u64, open: String) -> Result<Card> {
+    pub(crate) fn package_card(&self, id: &str, files: u64, loc: u64, open: String) -> Result<Card> {
         let mut st = self.conn.prepare_cached(
             "SELECT dir, name, kind, json, (SELECT COUNT(*) FROM packages c WHERE c.parent = p.id) FROM packages p WHERE id = ?1",
         )?;
@@ -519,7 +519,7 @@ impl Store {
         })
     }
 
-    fn folder_card(r: &str, key: &str, base: &str, files: u64, loc: u64) -> Card {
+    pub(crate) fn folder_card(r: &str, key: &str, base: &str, files: u64, loc: u64) -> Card {
         let rel = key
             .strip_prefix(base)
             .map(|k| k.trim_start_matches('/'))
@@ -982,7 +982,7 @@ fn file_row(r: &rusqlite::Row) -> rusqlite::Result<Card> {
     })
 }
 
-fn route_row(r: &rusqlite::Row) -> rusqlite::Result<Card> {
+pub(crate) fn route_row(r: &rusqlite::Row) -> rusqlite::Result<Card> {
     let key: String = r.get(0)?;
     let name: String = r.get(3)?;
     let json: String = r.get(5)?;

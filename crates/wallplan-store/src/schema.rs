@@ -14,6 +14,7 @@ pub const GENERATED: &[&str] = &[
     "routes",
     "links",
     "links_nn",
+    "tree",
     "flows_gen",
     "tour",
     "health_issues",
@@ -44,6 +45,8 @@ pub const GENERATED_INDEXES: &[(&str, &str)] = &[
         "nodes_package",
         "CREATE INDEX nodes_package ON nodes(package)",
     ),
+    ("tree_parent", "CREATE INDEX tree_parent ON tree(parent, ord)"),
+    ("tree_ref", "CREATE UNIQUE INDEX tree_ref ON tree(ref)"),
 ];
 
 const V1: &str = r#"
@@ -104,7 +107,26 @@ CREATE TABLE history (
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
-const MIGRATIONS: &[&str] = &[V1];
+/// V2: the grouped view (docs/rust/VIEW.md): the tree, tree positions of link ends, and the open cards per
+/// zoom target.
+const V2: &str = r#"
+-- generated: one row per tree item, in the order the graph lists them (parents first). pre/hi: the item's
+-- pre-order number and the end of its subtree, so `x` is inside `y` exactly when y.pre <= x.pre < y.hi (the
+-- ancestor table, as intervals); depth below the root.
+CREATE TABLE tree (
+  seq INTEGER PRIMARY KEY, ref TEXT NOT NULL, parent TEXT, type TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '', ord INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0,
+  loc INTEGER NOT NULL DEFAULT 0, children INTEGER NOT NULL DEFAULT 0, path TEXT, style TEXT,
+  pre INTEGER, hi INTEGER, depth INTEGER
+);
+-- the tree item (seq) each link end stands for: files, routes and nodes; NULL for package rollups
+ALTER TABLE links ADD COLUMN ai INTEGER;
+ALTER TABLE links ADD COLUMN bi INTEGER;
+-- user: which cards are open, per zoom target ('root' for the top). Not in undo history.
+CREATE TABLE view_state (root TEXT PRIMARY KEY, open_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+"#;
+
+const MIGRATIONS: &[&str] = &[V1, V2];
 
 /// Bring the schema up to date. Returns true when the database was new.
 pub fn migrate(conn: &mut Connection) -> Result<bool> {
@@ -117,9 +139,10 @@ pub fn migrate(conn: &mut Connection) -> Result<bool> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
-        if i == 0 {
+        if i + 1 == MIGRATIONS.len() {
+            // indexes of every generated table, made once the tables exist (imports drop and remake them)
             for (_, create) in GENERATED_INDEXES {
-                tx.execute_batch(create)?;
+                tx.execute_batch(&create.replacen("INDEX ", "INDEX IF NOT EXISTS ", 1))?;
             }
         }
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;

@@ -334,6 +334,13 @@ pub fn build_from(opts: &BuildOptions, scan: &Scan, mut arch: Value, arch_file: 
             "everyone"
         }
     };
+    let view_opts = match crate::tree::view_options(&arch) {
+        Ok(o) => o,
+        Err(e) => {
+            errors.extend(e);
+            crate::tree::TreeOptions::default()
+        }
+    };
     let editor = match crate::editor::editor_template(arch.get("editor")) {
         Ok(t) => t,
         Err(e) => {
@@ -905,6 +912,7 @@ pub fn build_from(opts: &BuildOptions, scan: &Scan, mut arch: Value, arch_file: 
     let desc_dir = out_dir.join("descriptions");
     let mut file_desc: HashMap<String, Desc> = HashMap::new();
     let mut route_desc: HashMap<String, Desc> = HashMap::new();
+    let mut group_desc: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
     let route_keys: HashSet<String> = routes_in.iter().map(|r| route_key(&r.method, &r.path)).collect();
     let (mut stale_files, mut stale_routes) = (0, 0);
     let mut stale_ex: Vec<String> = vec![];
@@ -925,7 +933,7 @@ pub fn build_from(opts: &BuildOptions, scan: &Scan, mut arch: Value, arch_file: 
             continue;
         }
         let wrong: Vec<&str> =
-            ["files", "routes"].into_iter().filter(|k| d.get(*k).is_some_and(|v| !v.is_null() && !v.is_object())).collect();
+            ["files", "routes", "groups"].into_iter().filter(|k| d.get(*k).is_some_and(|v| !v.is_null() && !v.is_object())).collect();
         for k in &wrong {
             errors.push(format!("descriptions/{name}: \"{k}\" must be an object, not {}", kind_of(&d[*k])));
         }
@@ -962,6 +970,17 @@ pub fn build_from(opts: &BuildOptions, scan: &Scan, mut arch: Value, arch_file: 
                 }
                 scrub.fields(v, &["name", "description", "review"], &file, &format!("routes[{}]", json_str(k)));
                 route_desc.insert(k.clone(), desc_of(v));
+            }
+        }
+        if let Some(Value::Object(groups)) = d.get_mut("groups") {
+            for (k, v) in groups.iter_mut() {
+                if !v.is_object() {
+                    errors.push(format!("descriptions/{name}: groups[\"{k}\"] must be {{ name, description }}"));
+                    continue;
+                }
+                scrub.fields(v, &["name", "description"], &file, &format!("groups[{}]", json_str(k)));
+                let dd = desc_of(v);
+                group_desc.insert(k.clone(), (dd.name, dd.d));
             }
         }
     }
@@ -1310,7 +1329,30 @@ pub fn build_from(opts: &BuildOptions, scan: &Scan, mut arch: Value, arch_file: 
         health: None,
         screens: vec![],
         packages: pkgs.packages,
+        tree: vec![],
     };
+
+    // ---------- the grouped view (VIEW.md) ----------
+    let t_tree = std::time::Instant::now();
+    graph.tree = crate::tree::build_tree(&graph, &view_opts);
+    let named = crate::tree::apply_group_names(&mut graph.tree, &group_desc);
+    let ts = crate::tree::tree_stats(&graph.tree);
+    let stale_groups = {
+        let refs: HashSet<&str> = graph.tree.iter().filter(|t| t.kind == "group").map(|t| t.reference.as_str()).collect();
+        group_desc.keys().filter(|k| !refs.contains(k.as_str())).count()
+    };
+    report.push(format!(
+        "VIEW  {} groups, {} levels deep, at most {} per level ({} named; {:.2}s)",
+        ts.groups,
+        ts.depth,
+        ts.max_children,
+        named,
+        t_tree.elapsed().as_secs_f64()
+    ));
+    if stale_groups > 0 {
+        warnings.push(format!("{stale_groups} named group(s) in descriptions/ no longer match a group on the map (their members changed); run wallplan describe to name the new ones."));
+    }
+    result["view"] = json!({ "maxPerLevel": view_opts.max_per_level, "grouping": if view_opts.connections { "connections" } else { "folders" }, "groups": ts.groups, "depth": ts.depth, "maxChildren": ts.max_children, "styles": ts.styles, "named": named, "seconds": t_tree.elapsed().as_secs_f64() });
 
     if !errors.is_empty() || opts.check {
         if !errors.is_empty() {

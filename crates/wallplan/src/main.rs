@@ -10,8 +10,23 @@ use std::path::{Path, PathBuf};
 #[derive(Parser)]
 #[command(name = "wallplan", version, about = "An interactive, plain-English map of a codebase", long_about = None)]
 struct Cli {
+    /// Keep the map in this folder instead of <root>/wallplan (also WALLPLAN_MAP_DIR), e.g. to map a codebase
+    /// without writing into it
+    #[arg(long, global = true, value_name = "DIR")]
+    map_dir: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+/// `--map-dir` / `WALLPLAN_MAP_DIR`, when given.
+static MAP_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// The map folder for `root`: `--map-dir` when given, else `<root>/wallplan` (or an existing Floorplan map).
+fn map_of(root: &Path) -> PathBuf {
+    match MAP_DIR.get().cloned().flatten() {
+        Some(d) => d,
+        None => wallplan_core::discover::map_dir(root),
+    }
 }
 
 #[derive(Subcommand)]
@@ -94,7 +109,7 @@ fn root_of(r: Option<PathBuf>) -> Result<PathBuf> {
 fn scan(root: &Path, max_file_kb: u64, include_worktrees: bool) -> Result<wallplan_scan::ScanResult> {
     wallplan_scan::scan(&wallplan_scan::ScanOptions {
         root: root.to_path_buf(),
-        out: None,
+        out: MAP_DIR.get().cloned().flatten().map(|d| d.join(".cache").join("scan.ndjson")),
         max_file_kb,
         include_worktrees,
         include: vec!["code".into()],
@@ -104,13 +119,13 @@ fn scan(root: &Path, max_file_kb: u64, include_worktrees: bool) -> Result<wallpl
 fn opts(root: &Path) -> wallplan_build::BuildOptions {
     wallplan_build::BuildOptions {
         root: root.to_path_buf(),
-        map_dir: wallplan_core::discover::map_dir(root),
+        map_dir: map_of(root),
         ..Default::default()
     }
 }
 
 fn read_scan(root: &Path) -> Result<wallplan_core::model::Scan> {
-    let map = wallplan_core::discover::map_dir(root);
+    let map = map_of(root);
     let scan_file = map.join(".cache").join("scan.ndjson");
     if !scan_file.exists() {
         bail!("No scan yet. Run: wallplan scan {}", root.display());
@@ -138,6 +153,15 @@ fn build(root: &Path) -> Result<wallplan_build::BuildOutput> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let dir = cli.map_dir.clone().or_else(|| std::env::var_os("WALLPLAN_MAP_DIR").filter(|v| !v.is_empty()).map(PathBuf::from));
+    let dir = match dir {
+        Some(d) => {
+            std::fs::create_dir_all(&d).with_context(|| format!("creating {}", d.display()))?;
+            Some(d.canonicalize()?)
+        }
+        None => None,
+    };
+    let _ = MAP_DIR.set(dir);
     match cli.cmd {
         Cmd::Scan { root, max_file_kb, include_worktrees, json } => {
             let root = root_of(root)?;
@@ -180,7 +204,7 @@ fn main() -> Result<()> {
         }
         Cmd::Init { root, force } => {
             let root = root_of(root)?;
-            let map = wallplan_core::discover::map_dir(&root);
+            let map = map_of(&root);
             let arch_file = map.join("architecture.json");
             if arch_file.exists() && !force {
                 bail!("{} already exists (pass --force to replace it)", arch_file.display());
@@ -213,7 +237,7 @@ fn main() -> Result<()> {
         Cmd::Map { root, no_open } => {
             let root = root_of(root)?;
             let r = scan(&root, 2048, false)?;
-            let map = wallplan_core::discover::map_dir(&root);
+            let map = map_of(&root);
             let arch_file = map.join("architecture.json");
             if !arch_file.exists() {
                 let arch = wallplan_build::init_architecture(&r.scan);
@@ -231,7 +255,7 @@ fn main() -> Result<()> {
         Cmd::Serve { root, port, engine, model, no_open, stop } => {
             let root = root_of(root)?;
             if stop {
-                wallplan_server::stop(&wallplan_core::discover::map_dir(&root))?;
+                wallplan_server::stop(&map_of(&root))?;
                 println!("stopped");
                 return Ok(());
             }
@@ -239,7 +263,7 @@ fn main() -> Result<()> {
         }
         Cmd::Export { root, file, include } => {
             let root = root_of(root)?;
-            let map = wallplan_core::discover::map_dir(&root);
+            let map = map_of(&root);
             let store = wallplan_store::Store::open(&map.join("wallplan.db"))?;
             let parts: Vec<String> = include.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
             let path = wallplan_server::export(&store, &map, file.as_deref(), &parts)?;
@@ -247,7 +271,7 @@ fn main() -> Result<()> {
         }
         Cmd::Query { root, q } => {
             let root = root_of(root)?;
-            let map = wallplan_core::discover::map_dir(&root);
+            let map = map_of(&root);
             let store = wallplan_store::Store::open(&map.join("wallplan.db"))?;
             let hits = store.search(&q.join(" "), 50)?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
@@ -278,7 +302,7 @@ fn pick_engine(name: Option<&str>) -> Result<wallplan_harness::Engine> {
 }
 
 fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, open_browser: bool) -> Result<()> {
-    let map = wallplan_core::discover::map_dir(root);
+    let map = map_of(root);
     if let Some(url) = wallplan_server::running(&map) {
         println!("WALLPLAN  {url}  (already running)");
         if open_browser {
@@ -310,7 +334,7 @@ async fn describe_all(engine: &wallplan_harness::Engine, root: &Path, sheets: &[
         let desc_path = root.join(&w.descriptions);
         let skeleton: Descriptions = serde_json::from_str(&std::fs::read_to_string(&desc_path)?)?;
         let ws = wallplan_harness::describe::Worksheet { key: w.key.clone(), text, skeleton: skeleton.clone() };
-        println!("[{}/{}] {} ({} files, {} endpoints) with {}", i + 1, sheets.len(), w.node, w.files, w.routes, engine.name());
+        println!("[{}/{}] {} ({} files, {} endpoints, {} groups) with {}", i + 1, sheets.len(), w.node, w.files, w.routes, w.groups, engine.name());
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         let printer = tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {

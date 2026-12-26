@@ -16,6 +16,15 @@ const GRAPH: &str = r#"{"t":"meta","schema":"wallplan/graph@1","compat":"floorpl
 {"t":"file","p":"api/main.rs","n":"api","r":null,"l":"rust","loc":20,"name":"Main","d":"starts","pkg":"pkg:api"}
 {"t":"file","p":"api/db/a.rs","n":"api","r":null,"l":"rust","loc":7,"name":"A","d":"","pkg":"pkg:api/db"}
 {"t":"route","f":"api/main.rs","m":"GET","p":"/items","l":4,"h":"items","name":"List items","d":"lists"}
+{"t":"tree","ref":"root","parent":null,"type":"root","label":"Shop","order":0,"files":3,"loc":37,"children":2}
+{"t":"tree","ref":"n:web","parent":"root","type":"node","label":"Website","order":0,"files":1,"loc":10,"children":1}
+{"t":"tree","ref":"f:web/app.js","parent":"n:web","type":"file","label":"App","order":0,"files":1,"loc":10,"children":0}
+{"t":"tree","ref":"n:api","parent":"root","type":"node","label":"API","order":1,"files":2,"loc":27,"children":1}
+{"t":"tree","ref":"g:n:api|f:api/main.rs","parent":"n:api","type":"group","label":"main.rs and 1 more","summary":"2 files, 27 lines","order":0,"files":2,"loc":27,"children":2,"style":"anchor"}
+{"t":"tree","ref":"f:api/main.rs","parent":"g:n:api|f:api/main.rs","type":"file","label":"Main","order":0,"files":1,"loc":20,"children":1}
+{"t":"tree","ref":"r:0","parent":"f:api/main.rs","type":"route","label":"List items","order":0,"files":0,"loc":0,"children":0}
+{"t":"tree","ref":"pkg:api/db","parent":"g:n:api|f:api/main.rs","type":"package","label":"db","order":1,"files":1,"loc":7,"children":1,"path":"api/db"}
+{"t":"tree","ref":"f:api/db/a.rs","parent":"pkg:api/db","type":"file","label":"A","order":0,"files":1,"loc":7,"children":0}
 {"t":"link","a":"f:web/app.js","b":"r:0","k":"http","w":1}
 {"t":"link","a":"f:web/app.js","b":"f:api/main.rs","k":"http","w":2}
 {"t":"link","a":"f:api/main.rs","b":"f:api/db/a.rs","k":"import","w":1}
@@ -478,4 +487,87 @@ async fn idle_server_stops_itself() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn view_and_view_state() {
+    let t = setup(None).await;
+    let view = |root: Value, open: Vec<&str>| json!({ "root": root, "open": open });
+    // the token is required
+    let plain = reqwest::Client::new();
+    let r = plain.post(t.url("/api/view")).body(view(Value::Null, vec![]).to_string()).send().await.unwrap();
+    assert_eq!(r.status(), 403);
+    let r = plain.get(t.url("/api/view-state")).send().await.unwrap();
+    assert_eq!(r.status(), 403);
+
+    let links = |v: &Value| -> Vec<(String, String, String, u64, u64)> {
+        let mut l: Vec<_> = v["links"].as_array().unwrap().iter().map(|l| (l["a"].as_str().unwrap().to_string(), l["b"].as_str().unwrap().to_string(), l["k"].as_str().unwrap().to_string(), l["w"].as_u64().unwrap(), l["n"].as_u64().unwrap())).collect();
+        l.sort();
+        l
+    };
+    let items = |v: &Value| -> Vec<String> { v["items"].as_array().unwrap().iter().map(|i| i["ref"].as_str().unwrap().to_string()).collect() };
+
+    let top = t.send(reqwest::Method::POST, "/api/view", view(Value::Null, vec![])).await;
+    assert_eq!(top["root"], Value::Null);
+    assert_eq!(top["crumbs"][0]["label"], "Shop");
+    assert_eq!(items(&top), vec!["n:web", "n:api"]);
+    assert_eq!(top["items"][1]["expandable"], true);
+    assert_eq!(top["items"][1]["isOpen"], false);
+    assert_eq!(top["items"][1]["depth"], 0);
+    assert_eq!(links(&top), vec![("n:web".into(), "n:api".into(), "http".into(), 3, 2)]);
+
+    // opened in place, all the way down to the endpoint
+    let v = t.send(reqwest::Method::POST, "/api/view", view(Value::Null, vec!["n:api", "g:n:api|f:api/main.rs", "f:api/main.rs", "f:web/app.js"])).await;
+    // (f:web/app.js isn't visible, n:web being closed: ignored)
+    assert_eq!(items(&v), vec!["n:web", "n:api", "g:n:api|f:api/main.rs", "f:api/main.rs", "r:0", "pkg:api/db"]);
+    let route = v["items"].as_array().unwrap().iter().find(|i| i["ref"] == "r:0").unwrap();
+    assert_eq!(route["key"], "GET /items");
+    assert_eq!(route["parent"], "f:api/main.rs");
+    assert_eq!(route["depth"], 3);
+    assert_eq!(v["open"], json!(["n:api", "g:n:api|f:api/main.rs", "f:api/main.rs"]));
+    assert_eq!(
+        links(&v),
+        vec![
+            ("f:api/main.rs".into(), "pkg:api/db".into(), "import".into(), 1, 1),
+            ("n:web".into(), "f:api/main.rs".into(), "http".into(), 2, 1),
+            ("n:web".into(), "r:0".into(), "http".into(), 1, 1),
+        ]
+    );
+
+    // zoomed into the API: crumbs, and links leaving it are dropped
+    let z = t.send(reqwest::Method::POST, "/api/view", view(json!("n:api"), vec!["g:n:api|f:api/main.rs"])).await;
+    assert_eq!(z["root"]["ref"], "n:api");
+    assert_eq!(z["crumbs"].as_array().unwrap().len(), 2);
+    assert_eq!(links(&z), vec![("f:api/main.rs".into(), "pkg:api/db".into(), "import".into(), 1, 1)]);
+    // reveal: opens the way down to a card
+    let rv = t.send(reqwest::Method::POST, "/api/view", json!({ "root": null, "open": [], "reveal": "f:api/db/a.rs" })).await;
+    assert!(items(&rv).contains(&"f:api/db/a.rs".to_string()));
+    // an unknown zoom target is a 404
+    let r = t.c.post(t.url("/api/view")).body(view(json!("n:nope"), vec![]).to_string()).send().await.unwrap();
+    assert_eq!(r.status(), 404);
+
+    // groups take edits and comments like any card
+    let e = t.send(reqwest::Method::POST, "/api/edits", json!({ "ref": "g:n:api|f:api/main.rs", "field": "label", "value": "Server code" })).await;
+    assert_eq!(e["card"]["label"], "Server code");
+    t.send(reqwest::Method::POST, "/api/comments", json!({ "ref": "g:n:api|f:api/main.rs", "body": "split this?" })).await;
+    let v = t.send(reqwest::Method::POST, "/api/view", view(Value::Null, vec!["n:api"])).await;
+    let g = v["items"].as_array().unwrap().iter().find(|i| i["type"] == "group").unwrap();
+    assert_eq!(g["label"], "Server code");
+    assert_eq!(g["edited"], json!(["label"]));
+    assert_eq!(g["comments"], 1);
+
+    // view state: saved per zoom target, read back
+    let none = t.get("/api/view-state").await;
+    assert_eq!(none["open"], Value::Null);
+    let ok = t.send(reqwest::Method::POST, "/api/view-state", json!({ "root": null, "open": ["n:api", "g:n:api|f:api/main.rs"] })).await;
+    assert_eq!(ok["ok"], true);
+    t.send(reqwest::Method::POST, "/api/view-state", json!({ "root": "n:api", "open": ["f:api/main.rs"] })).await;
+    assert_eq!(t.get("/api/view-state").await["open"], json!(["n:api", "g:n:api|f:api/main.rs"]));
+    assert_eq!(t.get("/api/view-state?root=n:api").await["open"], json!(["f:api/main.rs"]));
+    let r = t.c.post(t.url("/api/view-state")).body(json!({ "root": null }).to_string()).send().await.unwrap();
+    assert_eq!(r.status(), 400);
+    // not in undo history
+    let h = t.get("/api/history").await;
+    assert!(h["history"].as_array().unwrap().iter().all(|x| !x["action"].as_str().unwrap().starts_with("view")));
+    t.srv.stop().await.unwrap();
 }

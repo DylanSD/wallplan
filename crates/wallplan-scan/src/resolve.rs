@@ -251,6 +251,10 @@ pub struct Resolver<'a> {
     /// Crates in this codebase by the name code imports them with (`wallplan_core`), to their `src` folder,
     /// so `use wallplan_core::model` links to that crate's file instead of counting as an outside package.
     local_crates: HashMap<String, String>,
+    /// Python packages defined in this codebase (a folder with pyproject.toml / setup.py / setup.cfg) by their
+    /// importable top-level module (`langchain_core`), to the folders that hold that module (`libs/core`), so
+    /// `import langchain_core.x` from another package of a monorepo links to its files instead of pypi.
+    local_py: HashMap<String, Vec<String>>,
     jvm_index: HashMap<String, Vec<String>>,
     jvm_packages: HashMap<String, HashMap<String, Vec<String>>>,
     swift_modules: HashMap<String, String>,
@@ -310,6 +314,7 @@ impl<'a> Resolver<'a> {
             dirs_with(files, "Cargo.toml").into_iter().map(|d| if d == "." { "src".into() } else { format!("{d}/src") }).collect();
         crate_roots.sort_by_key(|a| std::cmp::Reverse(a.len()));
         let local_crates = local_crates(root, &dirs_with(files, "Cargo.toml"));
+        let local_py = local_py(root, files);
 
         // JVM
         let mut jvm_index: HashMap<String, Vec<String>> = HashMap::new();
@@ -476,6 +481,7 @@ impl<'a> Resolver<'a> {
             go_dir_files,
             crate_roots,
             local_crates,
+            local_py,
             jvm_index,
             jvm_packages,
             swift_modules,
@@ -784,6 +790,34 @@ impl<'a> Resolver<'a> {
         [format!("{b}.py"), format!("{b}/__init__.py"), format!("{b}.pyi")].into_iter().find(|c| self.has(c))
     }
 
+    /// `mod_path` (`a/b/c`) under one of `roots`: the exact module (or the names imported from it) in any root
+    /// first, then its longest existing prefix.
+    fn py_in_roots(&self, roots: &[String], imp: &Imp, mod_path: &str) -> Option<Res> {
+        let at = |r: &str, p: &str| if r.is_empty() { p.to_string() } else { format!("{r}/{p}") };
+        for r in roots {
+            let base = at(r, mod_path);
+            if imp.from && !imp.names.is_empty() {
+                let subs: Vec<String> = imp.names.iter().filter_map(|n| self.try_py_module(&format!("{base}/{n}"))).collect();
+                if !subs.is_empty() {
+                    return Some(Res::Files { files: subs, names: Some(imp.names.clone()) });
+                }
+            }
+            if let Some(hit) = self.try_py_module(&base) {
+                return Some(Res::File(hit));
+            }
+        }
+        let parts: Vec<&str> = mod_path.split('/').take(20).collect();
+        for k in (1..parts.len()).rev() {
+            let prefix = parts[..k].join("/");
+            for r in roots {
+                if let Some(h) = self.try_py_module(&at(r, &prefix)) {
+                    return Some(Res::File(h));
+                }
+            }
+        }
+        None
+    }
+
     fn resolve_py(&self, from: &str, imp: &Imp, repo: Option<&str>) -> Res {
         let spec = imp.spec.as_str();
         if spec.starts_with('.') {
@@ -812,25 +846,13 @@ impl<'a> Resolver<'a> {
         let top = spec.split('.').next().unwrap_or("");
         let mod_path = spec.replace('.', "/");
         let roots = self.py_roots_for(from, repo);
-        for r in &roots {
-            let base = if r.is_empty() { mod_path.clone() } else { format!("{r}/{mod_path}") };
-            if imp.from && !imp.names.is_empty() {
-                let subs: Vec<String> = imp.names.iter().filter_map(|n| self.try_py_module(&format!("{base}/{n}"))).collect();
-                if !subs.is_empty() {
-                    return Res::Files { files: subs, names: Some(imp.names.clone()) };
-                }
-            }
-            if let Some(hit) = self.try_py_module(&base) {
-                return Res::File(hit);
-            }
+        if let Some(hit) = self.py_in_roots(&roots, imp, &mod_path) {
+            return hit;
         }
-        let parts: Vec<&str> = mod_path.split('/').take(20).collect();
-        for k in (1..parts.len()).rev() {
-            let prefix = parts[..k].join("/");
-            for r in &roots {
-                if let Some(h) = self.try_py_module(&if r.is_empty() { prefix.clone() } else { format!("{r}/{prefix}") }) {
-                    return Res::File(h);
-                }
+        // another package of this codebase, imported by its distribution's module name
+        if let Some(local) = self.local_py.get(top) {
+            if let Some(hit) = self.py_in_roots(local, imp, &mod_path) {
+                return hit;
             }
         }
         if PY_STDLIB.split(' ').any(|s| s == top) {
@@ -1211,6 +1233,112 @@ pub fn balanced_args(src: &str, open: usize) -> &str {
     src.get(open + 1..).unwrap_or("")
 }
 
+/// Crates defined in the codebase: the name code imports each with (its `[lib] name`, or its package name with
+/// `-` read as `_`) mapped to its `src` folder. Only `[package]` manifests count; workspace roots have none.
+fn local_crates(root: &Path, dirs: &[String]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for d in dirs {
+        let manifest = if d == "." { root.join("Cargo.toml") } else { root.join(d).join("Cargo.toml") };
+        let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
+        if text.len() > 1 << 20 {
+            continue;
+        }
+        let (mut section, mut pkg, mut lib) = (String::new(), None, None);
+        for line in text.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                section = t.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+                continue;
+            }
+            let Some((k, v)) = t.split_once('=') else { continue };
+            if k.trim() != "name" {
+                continue;
+            }
+            let v = v.trim().trim_matches('"').to_string();
+            match section.as_str() {
+                "package" => pkg = Some(v),
+                "lib" => lib = Some(v),
+                _ => {}
+            }
+        }
+        let Some(name) = lib.or(pkg.map(|p| p.replace('-', "_"))) else { continue };
+        let src = if d == "." { "src".to_string() } else { format!("{d}/src") };
+        out.entry(name).or_insert(src);
+    }
+    out
+}
+
+/// Python packages defined in the codebase: every folder with a `pyproject.toml`, `setup.py` or `setup.cfg` is a
+/// distribution; its importable top-level modules are the folders right under it or under its `src/` that have
+/// an `__init__.py`, plus the project's name with `-` read as `_` (`[project] name`, `[tool.poetry] name`,
+/// `[metadata] name`, `setup(name=…)`) when such a folder holds Python files (namespace packages). Returns module →
+/// the folders holding it, in path order. Test, doc and example folders are left out: every package has them.
+fn local_py(root: &Path, files: &[SFile]) -> HashMap<String, Vec<String>> {
+    const SKIP: [&str; 8] = ["tests", "test", "docs", "doc", "examples", "scripts", "benchmarks", "src"];
+    let mut dists: Vec<String> = ["pyproject.toml", "setup.py", "setup.cfg"]
+        .iter()
+        .flat_map(|m| dirs_with(files, m))
+        .map(|d| if d == "." { String::new() } else { d })
+        .collect();
+    dists.sort();
+    dists.dedup();
+    if dists.is_empty() {
+        return HashMap::new();
+    }
+    let mut roots: HashSet<String> = HashSet::new();
+    for d in &dists {
+        roots.insert(d.clone());
+        roots.insert(if d.is_empty() { "src".into() } else { format!("{d}/src") });
+    }
+    let parent = |p: &str| -> String {
+        match p.rfind('/') {
+            Some(i) => p[..i].to_string(),
+            None => String::new(),
+        }
+    };
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let mut py_dirs: HashSet<String> = HashSet::new();
+    for f in files {
+        if !f.path.ends_with(".py") {
+            continue;
+        }
+        let d = parent(&f.path);
+        if basename(&f.path) == "__init__.py" {
+            let up = parent(&d);
+            let name = basename(&d).to_string();
+            if roots.contains(&up) && !SKIP.contains(&name.as_str()) && !name.is_empty() {
+                out.entry(name).or_default().push(up);
+            }
+        }
+        py_dirs.insert(d);
+    }
+    let name_re = Regex::new(r#"(?m)^\s*name\s*=\s*["']([A-Za-z0-9_.\-]+)["']|setup\([^)]*?\bname\s*=\s*["']([A-Za-z0-9_.\-]+)["']"#).unwrap();
+    for d in &dists {
+        for m in ["pyproject.toml", "setup.cfg", "setup.py"] {
+            let file = if d.is_empty() { root.join(m) } else { root.join(d).join(m) };
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            if text.len() > 1 << 20 {
+                continue;
+            }
+            let Some(c) = name_re.captures(&text) else { continue };
+            let Some(name) = c.get(1).or(c.get(2)) else { continue };
+            let module = name.as_str().replace(['-', '.'], "_");
+            for r in [d.clone(), if d.is_empty() { "src".into() } else { format!("{d}/src") }] {
+                let at = if r.is_empty() { module.clone() } else { format!("{r}/{module}") };
+                if py_dirs.contains(&at) && !SKIP.contains(&module.as_str()) {
+                    out.entry(module.clone()).or_default().push(r);
+                }
+            }
+            break;
+        }
+    }
+    for v in out.values_mut() {
+        v.sort();
+        v.dedup();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1327,6 +1455,49 @@ mod tests {
     }
 
     #[test]
+    fn python_monorepo_packages_are_local() {
+        let dir = std::env::temp_dir().join(format!("wallplan-scan-py-{}", std::process::id()));
+        for (p, t) in [
+            ("libs/core/pyproject.toml", "[project]\nname = \"acme-core\"\n"),
+            ("libs/text/pyproject.toml", "[tool.poetry]\nname = \"acme-text\"\n"),
+            ("libs/ns/setup.py", "from setuptools import setup\nsetup(\n  name='acme-ns', version='1')\n"),
+            ("libs/app/setup.cfg", "[metadata]\nname = acme-app\n"),
+        ] {
+            std::fs::create_dir_all(dir.join(p).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(p), t).unwrap();
+        }
+        let files = vec![
+            file("libs/core/pyproject.toml", "toml"),
+            file("libs/core/acme_core/__init__.py", "python"),
+            file("libs/core/acme_core/models/base.py", "python"),
+            file("libs/core/tests/__init__.py", "python"),
+            file("libs/text/pyproject.toml", "toml"),
+            file("libs/text/src/acme_text/__init__.py", "python"),
+            file("libs/text/src/acme_text/split.py", "python"),
+            file("libs/ns/setup.py", "python"),
+            file("libs/ns/acme_ns/thing.py", "python"),
+            file("libs/app/setup.cfg", "config"),
+            file("libs/app/acme_app/__init__.py", "python"),
+            file("libs/app/acme_app/main.py", "python"),
+        ];
+        let r = Resolver::new(&dir, &files);
+        let main = &files[11];
+        assert_eq!(r.resolve(main, &imp("acme_core.models.base")), Res::File("libs/core/acme_core/models/base.py".into()));
+        assert_eq!(r.resolve(main, &imp("acme_core.models.base.Model")), Res::File("libs/core/acme_core/models/base.py".into()));
+        assert_eq!(r.resolve(main, &imp("acme_core")), Res::File("libs/core/acme_core/__init__.py".into()));
+        assert_eq!(
+            r.resolve(main, &Imp { from: true, names: vec!["split".into()], ..imp("acme_text") }),
+            Res::Files { files: vec!["libs/text/src/acme_text/split.py".into()], names: Some(vec!["split".into()]) }
+        );
+        // a namespace package (no __init__.py), found by the name in setup.py
+        assert_eq!(r.resolve(main, &imp("acme_ns.thing")), Res::File("libs/ns/acme_ns/thing.py".into()));
+        // tests folders aren't packages to import across the codebase; outside packages stay outside
+        assert_eq!(r.resolve(main, &imp("tests.x")), Res::External { name: "tests".into(), eco: "pypi".into() });
+        assert_eq!(r.resolve(main, &imp("numpy")), Res::External { name: "numpy".into(), eco: "pypi".into() });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rust_and_go() {
         let dir = std::env::temp_dir().join(format!("wallplan-scan-go-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("svc")).unwrap();
@@ -1414,39 +1585,4 @@ mod tests {
         assert_eq!(r.resolve(&files[1], &k("Laravel\\Sanctum\\HasApiTokens")), Res::External { name: "Laravel\\Sanctum".into(), eco: "composer".into() });
         assert_eq!(r.resolve(&files[1], &k("DateTime")), Res::Builtin);
     }
-}
-
-/// Crates defined in the codebase: the name code imports each with (its `[lib] name`, or its package name with
-/// `-` read as `_`) mapped to its `src` folder. Only `[package]` manifests count; workspace roots have none.
-fn local_crates(root: &Path, dirs: &[String]) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for d in dirs {
-        let manifest = if d == "." { root.join("Cargo.toml") } else { root.join(d).join("Cargo.toml") };
-        let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
-        if text.len() > 1 << 20 {
-            continue;
-        }
-        let (mut section, mut pkg, mut lib) = (String::new(), None, None);
-        for line in text.lines() {
-            let t = line.trim();
-            if t.starts_with('[') {
-                section = t.trim_matches(|c| c == '[' || c == ']').trim().to_string();
-                continue;
-            }
-            let Some((k, v)) = t.split_once('=') else { continue };
-            if k.trim() != "name" {
-                continue;
-            }
-            let v = v.trim().trim_matches('"').to_string();
-            match section.as_str() {
-                "package" => pkg = Some(v),
-                "lib" => lib = Some(v),
-                _ => {}
-            }
-        }
-        let Some(name) = lib.or(pkg.map(|p| p.replace('-', "_"))) else { continue };
-        let src = if d == "." { "src".to_string() } else { format!("{d}/src") };
-        out.entry(name).or_insert(src);
-    }
-    out
 }

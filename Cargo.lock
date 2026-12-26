@@ -1921,6 +1921,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "wallplan-build",
  "wallplan-core",
 ]
 

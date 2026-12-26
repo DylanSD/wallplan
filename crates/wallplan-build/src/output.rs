@@ -39,8 +39,8 @@ fn keep_out_of_git(dir: &Path) -> Option<String> {
     Some(format!("{tracked} file(s) in {rel}/ were committed to git before; they stay tracked until you run: git rm -r --cached {rel}  (this keeps the files on disk)"))
 }
 
-/// The graph as NDJSON records: `meta`, then `node`, `package`, `file`, `route`, `link`, `flow`, `tour`,
-/// `health`, `screen`, `end`. Streams: no record is held as text longer than its own line.
+/// The graph as NDJSON records: `meta`, then `node`, `package`, `file`, `route`, `tree`, `link`, `flow`,
+/// `tour`, `health`, `screen`, `end`. Streams: no record is held as text longer than its own line.
 pub fn write_graph_ndjson<W: Write>(g: &Graph, w: W) -> std::io::Result<W> {
     let mut out = Writer::new(w);
     let meta = serde_json::json!({ "schema": g.schema, "compat": g.compat, "meta": g.meta, "project": g.project, "recent": g.recent });
@@ -57,6 +57,9 @@ pub fn write_graph_ndjson<W: Write>(g: &Graph, w: W) -> std::io::Result<W> {
     for r in &g.routes {
         out.record("route", r)?;
     }
+    for t in &g.tree {
+        out.record("tree", t)?;
+    }
     for l in &g.links {
         out.record("link", l)?;
     }
@@ -72,7 +75,7 @@ pub fn write_graph_ndjson<W: Write>(g: &Graph, w: W) -> std::io::Result<W> {
     for s in &g.screens {
         out.record("screen", &serde_json::json!({ "screen": s }))?;
     }
-    out.record("end", &serde_json::json!({ "nodes": g.nodes.len(), "files": g.files.len(), "routes": g.routes.len(), "links": g.links.len() }))?;
+    out.record("end", &serde_json::json!({ "nodes": g.nodes.len(), "files": g.files.len(), "routes": g.routes.len(), "tree": g.tree.len(), "links": g.links.len() }))?;
     out.flush()?;
     out.into_inner()
 }

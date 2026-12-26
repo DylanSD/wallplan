@@ -237,3 +237,61 @@ fn secrets_written_into_the_map_are_hidden() {
     assert!(w.starts_with("secret-looking text in architecture.json (nodes[1].summary)"), "{w}");
     assert!(!out.report.contains(&key));
 }
+
+#[test]
+fn grouped_view_tree_names_and_config() {
+    let root = tmp("tree");
+    let mut a = arch();
+    a["view"] = json!({ "maxPerLevel": 3 });
+    write_arch(&root, &a);
+    let mut s = scan();
+    for i in 0..9 {
+        s.files.push(file(&format!("api/handlers/h{i}.ts"), 4));
+    }
+    let out = build(&opts(&root), &s).unwrap();
+    assert!(out.ok(), "{}", out.report);
+    let t = &out.graph.tree;
+    assert_eq!(t[0].kind, "root");
+    assert!(t.iter().all(|x| x.children <= 3), "{t:#?}");
+    assert!(t.iter().filter(|x| x.kind == "group").all(|x| x.children >= 2));
+    assert_eq!(t.iter().filter(|x| x.kind == "file").count(), out.graph.files.len());
+    assert_eq!(t.iter().filter(|x| x.kind == "route").count(), out.graph.routes.len());
+    assert!(t.iter().any(|x| x.reference == "n:stripe" && x.kind == "external"));
+    assert!(out.report.contains("VIEW  "), "{}", out.report);
+    assert_eq!(out.result["view"]["maxPerLevel"], 3);
+
+    // graph.ndjson: tree records after the routes, before the links
+    write_outputs(&out, &root.join("wallplan")).unwrap();
+    let nd = fs::read_to_string(root.join("wallplan/graph.ndjson")).unwrap();
+    let kinds: Vec<String> = nd.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["t"].as_str().unwrap().to_string()).collect();
+    let first_tree = kinds.iter().position(|k| k == "tree").unwrap();
+    let last_route = kinds.iter().rposition(|k| k == "route").unwrap();
+    let first_link = kinds.iter().position(|k| k == "link").unwrap();
+    assert!(last_route < first_tree && kinds.iter().rposition(|k| k == "tree").unwrap() < first_link);
+    let graph: Value = serde_json::from_str(&fs::read_to_string(root.join("wallplan/graph.json")).unwrap()).unwrap();
+    assert_eq!(graph["tree"].as_array().unwrap().len(), t.len());
+
+    // describe asks for group names; a name written back shows on the map
+    let d = describe_worksheets(&opts(&root), &DescribeOptions::default(), &out.graph, Some(&s)).unwrap();
+    let gw = d.worksheets.iter().find(|w| w.key == "groups").unwrap();
+    assert!(gw.groups > 0);
+    let skel: Value = serde_json::from_str(&fs::read_to_string(root.join("wallplan/descriptions/groups.json")).unwrap()).unwrap();
+    let first = skel["groups"].as_object().unwrap().keys().next().unwrap().clone();
+    assert!(first.starts_with("g:"));
+    let ws = fs::read_to_string(root.join("wallplan/.cache/worksheets/groups.md")).unwrap();
+    assert!(ws.contains(&format!("## {first}")) && ws.contains("holds:"), "{ws}");
+    fs::write(root.join("wallplan/descriptions/groups.json"), serde_json::to_string(&json!({ "groups": { first.clone(): { "name": "Order handling", "description": "Takes orders apart." } } })).unwrap()).unwrap();
+    let out2 = build(&opts(&root), &s).unwrap();
+    assert!(out2.ok(), "{}", out2.report);
+    let g = out2.graph.tree.iter().find(|x| x.reference == first).unwrap();
+    assert_eq!((g.label.as_str(), g.summary.as_str(), g.style.as_deref()), ("Order handling", "Takes orders apart.", Some("named")));
+    // the same input builds the same tree
+    assert_eq!(serde_json::to_string(&out2.graph.tree).unwrap(), serde_json::to_string(&build(&opts(&root), &s).unwrap().graph.tree).unwrap());
+
+    // a bad view setting is an error naming the fix
+    a["view"] = json!({ "maxPerLevel": 1, "grouping": "magic" });
+    write_arch(&root, &a);
+    let bad = build(&opts(&root), &s).unwrap();
+    assert!(bad.errors.iter().any(|e| e.contains("view.maxPerLevel")), "{:?}", bad.errors);
+    assert!(bad.errors.iter().any(|e| e.contains("view.grouping")), "{:?}", bad.errors);
+}

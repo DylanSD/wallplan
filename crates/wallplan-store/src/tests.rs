@@ -105,7 +105,7 @@ fn import_counts() {
     );
     assert_eq!(st.unresolved, 0);
     assert!(s.has_graph().unwrap());
-    assert_eq!(s.schema_version().unwrap(), 1);
+    assert_eq!(s.schema_version().unwrap(), 2);
 }
 
 #[test]

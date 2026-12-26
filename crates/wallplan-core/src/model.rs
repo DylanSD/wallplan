@@ -306,6 +306,31 @@ pub struct Architecture {
     /// turns them off, or list folders to treat as packages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packages: Option<serde_json::Value>,
+    /// wallplan: how the grouped view is drawn: `{ "maxPerLevel": 7, "grouping": "connections" }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewConfig>,
+}
+
+/// architecture.json `view`: at most `max_per_level` things on any level of the map; when something holds
+/// more, its contents are shown as groups made by `grouping` (`connections` or `folders`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewConfig {
+    #[serde(default = "default_max_per_level")]
+    pub max_per_level: usize,
+    #[serde(default = "default_grouping")]
+    pub grouping: String,
+}
+fn default_max_per_level() -> usize {
+    7
+}
+fn default_grouping() -> String {
+    "connections".into()
+}
+impl Default for ViewConfig {
+    fn default() -> Self {
+        ViewConfig { max_per_level: default_max_per_level(), grouping: default_grouping() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -396,6 +421,9 @@ pub struct Descriptions {
     pub files: BTreeMap<String, Described>,
     #[serde(default)]
     pub routes: BTreeMap<String, Described>,
+    /// wallplan: names for the grouped view's groups, by group ref (`g:<parent>|<anchor>`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, Described>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -438,6 +466,43 @@ pub struct Graph {
     /// wallplan: the packages files are grouped into (empty when architecture.json says `"packages": "off"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<Package>,
+    /// wallplan: the grouped view, one record per item, parents before children (depth-first). Empty in
+    /// graphs written before it existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tree: Vec<TreeItem>,
+}
+
+/// One item of the grouped view's tree. Every graph file and route appears exactly once; no item has more
+/// than `maxPerLevel` children (architecture.json `view`), so groups are put in between where needed.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct TreeItem {
+    /// `root`, `n:<id>`, `pkg:<dir>` (or `pkg:<dir>@n:<id>` when the package is split across nodes),
+    /// `d:n:<id>|<folder>`, `g:<parent ref>|<anchor ref>`, `f:<path>`, `r:<index>`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// The containing item's ref; `None` for the root.
+    pub parent: Option<String>,
+    /// `root`, `node`, `package`, `folder`, `group`, `file`, `route`, `external`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    /// Position among its siblings (0-based).
+    pub order: u32,
+    /// Files inside (with descendants) and their lines of code.
+    pub files: u64,
+    pub loc: u64,
+    /// Direct children (at most maxPerLevel).
+    pub children: u32,
+    /// Folder or package dir.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Groups: how the label was made: `folder` (their common folder), `anchor` ("x.py and 6 more"),
+    /// `range` ("a–f"), `role` (top-level parts by role), `named` (descriptions/*.json `groups`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
