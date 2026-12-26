@@ -45,6 +45,11 @@ pub struct ServeOptions {
     pub engine: Option<Engine>,
     pub model: Option<String>,
     pub open_browser: bool,
+    /// Listen on the home network too (every address of this machine), not just on 127.0.0.1. Only devices with
+    /// a private address (home or office network, VPN) are let in; anything from the internet is refused.
+    pub lan: bool,
+    /// Keep running however long nobody uses it (for running as a service), instead of stopping after two hours.
+    pub stay: bool,
 }
 
 /// Stop this long after the last request when no tab is open and no question is running.
@@ -71,6 +76,10 @@ pub(crate) struct App {
     /// earlier turns of conversations, for engines without sessions of their own
     pub convos: Mutex<std::collections::HashMap<String, Vec<(String, String)>>>,
     pub started_at: String,
+    /// listening on the home network (see [`ServeOptions::lan`])
+    pub lan: bool,
+    /// names this machine answers to besides its addresses (its host name, `<name>.local`)
+    pub names: Vec<String>,
 }
 
 impl App {
@@ -146,14 +155,15 @@ fn open_store(map_dir: &Path) -> Result<(Store, PathBuf)> {
     Ok((store, db))
 }
 
-/// Bind 127.0.0.1 at `port`, or the next free port up to 20 above it.
-async fn bind(port: u16) -> Result<tokio::net::TcpListener> {
+/// Bind 127.0.0.1 (or every address, on the home network) at `port`, or the next free port up to 20 above it.
+async fn bind(port: u16, lan: bool) -> Result<tokio::net::TcpListener> {
+    let ip = if lan { "0.0.0.0" } else { "127.0.0.1" };
     if port == 0 {
-        return Ok(tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?);
+        return Ok(tokio::net::TcpListener::bind((ip, 0)).await?);
     }
     let mut last = None;
     for p in port..=port.saturating_add(20) {
-        match tokio::net::TcpListener::bind(("127.0.0.1", p)).await {
+        match tokio::net::TcpListener::bind((ip, p)).await {
             Ok(l) => return Ok(l),
             Err(e) => last = Some(e),
         }
@@ -179,7 +189,7 @@ pub async fn start_with_idle(opts: ServeOptions, idle: Duration) -> Result<Runni
     let (store, db_path) = tokio::task::spawn_blocking(move || open_store(&map_dir)).await??;
     let mut store = store;
     store.actor = "browser".into();
-    let listener = bind(opts.port).await?;
+    let listener = bind(opts.port, opts.lan).await?;
     let port = listener.local_addr()?.port();
     let (shutdown, mut shutdown_rx) = watch::channel(false);
     let shutdown_late = shutdown.subscribe();
@@ -201,12 +211,20 @@ pub async fn start_with_idle(opts: ServeOptions, idle: Duration) -> Result<Runni
         shutdown: shutdown.clone(),
         convos: Mutex::new(Default::default()),
         started_at: wallplan_store_now(),
+        lan: opts.lan,
+        names: if opts.lan {
+            machine_names()
+        } else {
+            Vec::new()
+        },
     });
     let url = format!("http://127.0.0.1:{port}");
     write_state(&app, &url)?;
 
     tokio::spawn(watch_changes(app.clone()));
-    tokio::spawn(idle_watch(app.clone(), idle));
+    if !opts.stay {
+        tokio::spawn(idle_watch(app.clone(), idle));
+    }
     // the grouped view's index in memory before the page asks for it
     {
         let a = app.clone();
@@ -232,9 +250,12 @@ pub async fn start_with_idle(opts: ServeOptions, idle: Duration) -> Result<Runni
             }
         };
         let mut late = shutdown_late;
-        let serve = axum::serve(listener, router)
-            .with_graceful_shutdown(signal)
-            .into_future();
+        let serve = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(signal)
+        .into_future();
         // open connections (event streams, a client's idle keep-alive) get a moment to finish, not forever
         let res = tokio::select! {
             r = serve => r.map_err(anyhow::Error::from),
@@ -373,8 +394,15 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
     let open_browser = opts.open_browser;
     let engine = opts.engine.clone();
     let model = opts.model.clone();
+    let lan = opts.lan;
     let running = start(opts).await?;
     println!("wallplan: {}", running.url);
+    if lan {
+        match lan_address() {
+            Some(ip) => println!("on your network: http://{ip}:{}  (devices with a private address only)", running.port),
+            None => println!("on your network: http://<this machine's address>:{}  (devices with a private address only)", running.port),
+        }
+    }
     match &engine {
         Some(e) => println!("asking via {}{}", e.name(), model.as_deref().map(|m| format!(", model {m}")).unwrap_or_default()),
         None => println!("no agent found: the map works, but asking questions needs Claude Code, Codex, pi or ANTHROPIC_API_KEY (--engine)"),
@@ -400,6 +428,58 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         });
     }
     running.wait().await
+}
+
+/// Whether `ip` is on a private network: this machine, a home or office network (10/8, 172.16/12, 192.168/16),
+/// link-local, carrier-grade NAT and VPN ranges (100.64/10), and their IPv6 counterparts. The internet isn't.
+pub fn is_private(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            v.is_loopback()
+                || v.is_private()
+                || v.is_link_local()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v) => match v.to_ipv4_mapped() {
+            Some(v4) => is_private(IpAddr::V4(v4)),
+            None => {
+                let s = v.segments()[0];
+                v.is_loopback() || (s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80
+            }
+        },
+    }
+}
+
+/// This machine's address on its network (the one it would use to reach other devices). Sends nothing.
+pub fn lan_address() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("10.255.255.255:1").ok()?;
+    s.local_addr()
+        .ok()
+        .map(|a| a.ip())
+        .filter(|ip| !ip.is_unspecified())
+}
+
+/// The names other devices may use for this machine: its host name and `<name>.local`.
+fn machine_names() -> Vec<String> {
+    let name = std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_default();
+    let short = name.split('.').next().unwrap_or("").to_string();
+    let mut v: Vec<String> = [name, short.clone(), format!("{short}.local")]
+        .into_iter()
+        .filter(|n| !n.is_empty() && n != ".local")
+        .collect();
+    v.dedup();
+    v
 }
 
 /// A tiny blocking HTTP request to a server on this machine (for `running` and `stop`).

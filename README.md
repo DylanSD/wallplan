@@ -56,6 +56,19 @@ wallplan scan | build | refresh | init | describe [--run] | map | demo | serve |
 wallplan --map-dir DIR ...      # keep the map outside the codebase (also WALLPLAN_MAP_DIR)
 ```
 
+## On a home server
+
+`wallplan serve --lan --stay` lets any device on your home network open the map at
+`http://<the machine's address>:4378`. Anything from outside your network is refused (only private addresses get
+in), and it keeps running when idle. To run it as a service on a Linux box (systemd), on that box:
+
+```bash
+scripts/install-service.sh ~/code/my-app 4378      # one per codebase, each on its own port
+```
+
+It installs `wallplan`, maps the codebase, refreshes the map each time the service starts, and starts on boot.
+Note that anyone on your network can use the map's Ask bar, which runs the box's agent over that code.
+
 ## Testing
 
 ```bash

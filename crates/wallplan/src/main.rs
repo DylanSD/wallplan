@@ -73,6 +73,9 @@ enum Cmd {
         root: Option<PathBuf>,
         #[arg(long)]
         no_open: bool,
+        /// Scan and build, but don't start the server
+        #[arg(long)]
+        no_serve: bool,
     },
     /// Try it without a codebase: write a made-up online shop, map it, and open the map
     Demo {
@@ -104,6 +107,13 @@ enum Cmd {
         /// Stop the server running for this map
         #[arg(long)]
         stop: bool,
+        /// Let other devices on your home network open the map (http://<this machine's address>:<port>);
+        /// anything from outside your network is refused
+        #[arg(long)]
+        lan: bool,
+        /// Keep running even when nobody uses it (for running as a service)
+        #[arg(long)]
+        stay: bool,
     },
     /// Write a self-contained HTML copy to send to someone
     Export {
@@ -252,9 +262,9 @@ fn main() -> Result<()> {
                 println!("{}", out.report);
             }
         }
-        Cmd::Map { root, no_open } => {
+        Cmd::Map { root, no_open, no_serve } => {
             let root = root_of(root)?;
-            map_and_serve(&root, 4378, !no_open, true)?;
+            map_and_serve(&root, 4378, !no_open, !no_serve)?;
         }
         Cmd::Demo { dir, scale, port, no_open, no_serve } => {
             let dir = dir.unwrap_or_else(|| std::env::temp_dir().join("wallplan-demo"));
@@ -263,14 +273,14 @@ fn main() -> Result<()> {
             println!("DEMO  wrote a made-up shop ({n} files) to {}", root.display());
             map_and_serve(&root, port, !no_open, !no_serve)?;
         }
-        Cmd::Serve { root, port, engine, model, no_open, stop } => {
+        Cmd::Serve { root, port, engine, model, no_open, stop, lan, stay } => {
             let root = root_of(root)?;
             if stop {
                 wallplan_server::stop(&map_of(&root))?;
                 println!("stopped");
                 return Ok(());
             }
-            serve(&root, port, engine, model, !no_open)?;
+            serve(&root, port, engine, model, !no_open, lan, stay)?;
         }
         Cmd::Export { root, file, include } => {
             let root = root_of(root)?;
@@ -329,12 +339,12 @@ fn map_and_serve(root: &Path, port: u16, open_browser: bool, serve_it: bool) -> 
         std::process::exit(1);
     }
     if serve_it {
-        serve(root, port, None, None, open_browser)?;
+        serve(root, port, None, None, open_browser, false, false)?;
     }
     Ok(())
 }
 
-fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, open_browser: bool) -> Result<()> {
+fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, open_browser: bool, lan: bool, stay: bool) -> Result<()> {
     let map = map_of(root);
     if let Some(url) = wallplan_server::running(&map) {
         println!("WALLPLAN  {url}  (already running)");
@@ -356,6 +366,8 @@ fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, 
         engine,
         model,
         open_browser,
+        lan,
+        stay,
     }))
 }
 

@@ -54,6 +54,8 @@ async fn setup(engine: Option<wallplan_harness::Engine>) -> T {
         engine,
         model: None,
         open_browser: false,
+        lan: false,
+        stay: false,
     })
     .await
     .unwrap();
@@ -478,6 +480,8 @@ async fn idle_server_stops_itself() {
             engine: None,
             model: None,
             open_browser: false,
+            lan: false,
+            stay: false,
         },
         Duration::from_millis(300),
     )
@@ -495,63 +499,183 @@ async fn view_and_view_state() {
     let view = |root: Value, open: Vec<&str>| json!({ "root": root, "open": open });
     // the token is required
     let plain = reqwest::Client::new();
-    let r = plain.post(t.url("/api/view")).body(view(Value::Null, vec![]).to_string()).send().await.unwrap();
+    let r = plain
+        .post(t.url("/api/view"))
+        .body(view(Value::Null, vec![]).to_string())
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 403);
     let r = plain.get(t.url("/api/view-state")).send().await.unwrap();
     assert_eq!(r.status(), 403);
 
     let links = |v: &Value| -> Vec<(String, String, String, u64, u64)> {
-        let mut l: Vec<_> = v["links"].as_array().unwrap().iter().map(|l| (l["a"].as_str().unwrap().to_string(), l["b"].as_str().unwrap().to_string(), l["k"].as_str().unwrap().to_string(), l["w"].as_u64().unwrap(), l["n"].as_u64().unwrap())).collect();
+        let mut l: Vec<_> = v["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                (
+                    l["a"].as_str().unwrap().to_string(),
+                    l["b"].as_str().unwrap().to_string(),
+                    l["k"].as_str().unwrap().to_string(),
+                    l["w"].as_u64().unwrap(),
+                    l["n"].as_u64().unwrap(),
+                )
+            })
+            .collect();
         l.sort();
         l
     };
-    let items = |v: &Value| -> Vec<String> { v["items"].as_array().unwrap().iter().map(|i| i["ref"].as_str().unwrap().to_string()).collect() };
+    let items = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["ref"].as_str().unwrap().to_string())
+            .collect()
+    };
 
-    let top = t.send(reqwest::Method::POST, "/api/view", view(Value::Null, vec![])).await;
+    let top = t
+        .send(
+            reqwest::Method::POST,
+            "/api/view",
+            view(Value::Null, vec![]),
+        )
+        .await;
     assert_eq!(top["root"], Value::Null);
     assert_eq!(top["crumbs"][0]["label"], "Shop");
     assert_eq!(items(&top), vec!["n:web", "n:api"]);
     assert_eq!(top["items"][1]["expandable"], true);
     assert_eq!(top["items"][1]["isOpen"], false);
     assert_eq!(top["items"][1]["depth"], 0);
-    assert_eq!(links(&top), vec![("n:web".into(), "n:api".into(), "http".into(), 3, 2)]);
+    assert_eq!(
+        links(&top),
+        vec![("n:web".into(), "n:api".into(), "http".into(), 3, 2)]
+    );
 
     // opened in place, all the way down to the endpoint
-    let v = t.send(reqwest::Method::POST, "/api/view", view(Value::Null, vec!["n:api", "g:n:api|f:api/main.rs", "f:api/main.rs", "f:web/app.js"])).await;
+    let v = t
+        .send(
+            reqwest::Method::POST,
+            "/api/view",
+            view(
+                Value::Null,
+                vec![
+                    "n:api",
+                    "g:n:api|f:api/main.rs",
+                    "f:api/main.rs",
+                    "f:web/app.js",
+                ],
+            ),
+        )
+        .await;
     // (f:web/app.js isn't visible, n:web being closed: ignored)
-    assert_eq!(items(&v), vec!["n:web", "n:api", "g:n:api|f:api/main.rs", "f:api/main.rs", "r:0", "pkg:api/db"]);
-    let route = v["items"].as_array().unwrap().iter().find(|i| i["ref"] == "r:0").unwrap();
+    assert_eq!(
+        items(&v),
+        vec![
+            "n:web",
+            "n:api",
+            "g:n:api|f:api/main.rs",
+            "f:api/main.rs",
+            "r:0",
+            "pkg:api/db"
+        ]
+    );
+    let route = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["ref"] == "r:0")
+        .unwrap();
     assert_eq!(route["key"], "GET /items");
     assert_eq!(route["parent"], "f:api/main.rs");
     assert_eq!(route["depth"], 3);
-    assert_eq!(v["open"], json!(["n:api", "g:n:api|f:api/main.rs", "f:api/main.rs"]));
+    assert_eq!(
+        v["open"],
+        json!(["n:api", "g:n:api|f:api/main.rs", "f:api/main.rs"])
+    );
     assert_eq!(
         links(&v),
         vec![
-            ("f:api/main.rs".into(), "pkg:api/db".into(), "import".into(), 1, 1),
+            (
+                "f:api/main.rs".into(),
+                "pkg:api/db".into(),
+                "import".into(),
+                1,
+                1
+            ),
             ("n:web".into(), "f:api/main.rs".into(), "http".into(), 2, 1),
             ("n:web".into(), "r:0".into(), "http".into(), 1, 1),
         ]
     );
 
     // zoomed into the API: crumbs, and links leaving it are dropped
-    let z = t.send(reqwest::Method::POST, "/api/view", view(json!("n:api"), vec!["g:n:api|f:api/main.rs"])).await;
+    let z = t
+        .send(
+            reqwest::Method::POST,
+            "/api/view",
+            view(json!("n:api"), vec!["g:n:api|f:api/main.rs"]),
+        )
+        .await;
     assert_eq!(z["root"]["ref"], "n:api");
     assert_eq!(z["crumbs"].as_array().unwrap().len(), 2);
-    assert_eq!(links(&z), vec![("f:api/main.rs".into(), "pkg:api/db".into(), "import".into(), 1, 1)]);
+    assert_eq!(
+        links(&z),
+        vec![(
+            "f:api/main.rs".into(),
+            "pkg:api/db".into(),
+            "import".into(),
+            1,
+            1
+        )]
+    );
     // reveal: opens the way down to a card
-    let rv = t.send(reqwest::Method::POST, "/api/view", json!({ "root": null, "open": [], "reveal": "f:api/db/a.rs" })).await;
+    let rv = t
+        .send(
+            reqwest::Method::POST,
+            "/api/view",
+            json!({ "root": null, "open": [], "reveal": "f:api/db/a.rs" }),
+        )
+        .await;
     assert!(items(&rv).contains(&"f:api/db/a.rs".to_string()));
     // an unknown zoom target is a 404
-    let r = t.c.post(t.url("/api/view")).body(view(json!("n:nope"), vec![]).to_string()).send().await.unwrap();
+    let r =
+        t.c.post(t.url("/api/view"))
+            .body(view(json!("n:nope"), vec![]).to_string())
+            .send()
+            .await
+            .unwrap();
     assert_eq!(r.status(), 404);
 
     // groups take edits and comments like any card
-    let e = t.send(reqwest::Method::POST, "/api/edits", json!({ "ref": "g:n:api|f:api/main.rs", "field": "label", "value": "Server code" })).await;
+    let e = t
+        .send(
+            reqwest::Method::POST,
+            "/api/edits",
+            json!({ "ref": "g:n:api|f:api/main.rs", "field": "label", "value": "Server code" }),
+        )
+        .await;
     assert_eq!(e["card"]["label"], "Server code");
-    t.send(reqwest::Method::POST, "/api/comments", json!({ "ref": "g:n:api|f:api/main.rs", "body": "split this?" })).await;
-    let v = t.send(reqwest::Method::POST, "/api/view", view(Value::Null, vec!["n:api"])).await;
-    let g = v["items"].as_array().unwrap().iter().find(|i| i["type"] == "group").unwrap();
+    t.send(
+        reqwest::Method::POST,
+        "/api/comments",
+        json!({ "ref": "g:n:api|f:api/main.rs", "body": "split this?" }),
+    )
+    .await;
+    let v = t
+        .send(
+            reqwest::Method::POST,
+            "/api/view",
+            view(Value::Null, vec!["n:api"]),
+        )
+        .await;
+    let g = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "group")
+        .unwrap();
     assert_eq!(g["label"], "Server code");
     assert_eq!(g["edited"], json!(["label"]));
     assert_eq!(g["comments"], 1);
@@ -559,15 +683,131 @@ async fn view_and_view_state() {
     // view state: saved per zoom target, read back
     let none = t.get("/api/view-state").await;
     assert_eq!(none["open"], Value::Null);
-    let ok = t.send(reqwest::Method::POST, "/api/view-state", json!({ "root": null, "open": ["n:api", "g:n:api|f:api/main.rs"] })).await;
+    let ok = t
+        .send(
+            reqwest::Method::POST,
+            "/api/view-state",
+            json!({ "root": null, "open": ["n:api", "g:n:api|f:api/main.rs"] }),
+        )
+        .await;
     assert_eq!(ok["ok"], true);
-    t.send(reqwest::Method::POST, "/api/view-state", json!({ "root": "n:api", "open": ["f:api/main.rs"] })).await;
-    assert_eq!(t.get("/api/view-state").await["open"], json!(["n:api", "g:n:api|f:api/main.rs"]));
-    assert_eq!(t.get("/api/view-state?root=n:api").await["open"], json!(["f:api/main.rs"]));
-    let r = t.c.post(t.url("/api/view-state")).body(json!({ "root": null }).to_string()).send().await.unwrap();
+    t.send(
+        reqwest::Method::POST,
+        "/api/view-state",
+        json!({ "root": "n:api", "open": ["f:api/main.rs"] }),
+    )
+    .await;
+    assert_eq!(
+        t.get("/api/view-state").await["open"],
+        json!(["n:api", "g:n:api|f:api/main.rs"])
+    );
+    assert_eq!(
+        t.get("/api/view-state?root=n:api").await["open"],
+        json!(["f:api/main.rs"])
+    );
+    let r =
+        t.c.post(t.url("/api/view-state"))
+            .body(json!({ "root": null }).to_string())
+            .send()
+            .await
+            .unwrap();
     assert_eq!(r.status(), 400);
     // not in undo history
     let h = t.get("/api/history").await;
-    assert!(h["history"].as_array().unwrap().iter().all(|x| !x["action"].as_str().unwrap().starts_with("view")));
+    assert!(h["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| !x["action"].as_str().unwrap().starts_with("view")));
     t.srv.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn home_network_mode_takes_addresses_but_not_other_domains() {
+    let dir = tempfile::tempdir().unwrap();
+    let map = dir.path().join("wallplan");
+    std::fs::create_dir_all(&map).unwrap();
+    std::fs::write(map.join("graph.ndjson"), GRAPH).unwrap();
+    let opts = |lan| ServeOptions {
+        root: dir.path().to_path_buf(),
+        map_dir: map.clone(),
+        port: 0,
+        engine: None,
+        model: None,
+        open_browser: false,
+        lan,
+        stay: true,
+    };
+    let srv = start(opts(true)).await.unwrap();
+    let ok = |r: &str| r.starts_with("HTTP/1.1 200");
+    // another device opens it by the machine's address (here the request comes over loopback, which is private)
+    assert!(ok(&raw(
+        srv.port,
+        &format!("192.168.1.20:{}", srv.port),
+        "/api/board",
+        &srv.token
+    )));
+    assert!(ok(&raw(
+        srv.port,
+        &format!("[fd00::5]:{}", srv.port),
+        "/api/board",
+        &srv.token
+    )));
+    assert!(ok(&raw(
+        srv.port,
+        &format!("127.0.0.1:{}", srv.port),
+        "/api/board",
+        &srv.token
+    )));
+    // a domain someone else controls (DNS rebinding) and a wrong port are still refused
+    assert!(raw(
+        srv.port,
+        &format!("evil.example:{}", srv.port),
+        "/api/board",
+        &srv.token
+    )
+    .starts_with("HTTP/1.1 403"));
+    assert!(raw(srv.port, "192.168.1.20:1", "/api/board", &srv.token).starts_with("HTTP/1.1 403"));
+    srv.stop().await.unwrap();
+
+    // without --lan, an address in the Host header is refused as before
+    let srv = start(opts(false)).await.unwrap();
+    assert!(raw(
+        srv.port,
+        &format!("192.168.1.20:{}", srv.port),
+        "/api/board",
+        &srv.token
+    )
+    .starts_with("HTTP/1.1 403"));
+    srv.stop().await.unwrap();
+}
+
+#[test]
+fn private_addresses() {
+    use wallplan_server::is_private;
+    for ip in [
+        "127.0.0.1",
+        "10.0.0.8",
+        "172.16.4.1",
+        "172.31.255.1",
+        "192.168.1.20",
+        "169.254.3.3",
+        "100.101.102.103",
+        "::1",
+        "fd12::1",
+        "fe80::1",
+        "::ffff:192.168.0.9",
+    ] {
+        assert!(is_private(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in [
+        "8.8.8.8",
+        "172.32.0.1",
+        "100.128.0.1",
+        "1.1.1.1",
+        "2606:4700::1111",
+        "::ffff:8.8.8.8",
+    ] {
+        assert!(!is_private(ip.parse().unwrap()), "{ip}");
+    }
 }

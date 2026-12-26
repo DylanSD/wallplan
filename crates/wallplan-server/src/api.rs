@@ -2,7 +2,7 @@
 
 use crate::App;
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -149,6 +149,23 @@ fn forbidden(msg: &'static str) -> Response {
     (StatusCode::FORBIDDEN, msg).into_response()
 }
 
+/// The Host header names this server: 127.0.0.1 or localhost, and on the home network also any IP address or
+/// this machine's own names. A domain name someone else controls is refused, so a web page can't point its own
+/// domain at this server (DNS rebinding) and read the map as if it were the same site.
+fn host_allowed(app: &App, host: &str, port: u16) -> bool {
+    let Some(name) = host.strip_suffix(&format!(":{port}")) else {
+        return false;
+    };
+    if name == "127.0.0.1" || name == "localhost" {
+        return true;
+    }
+    if !app.lan {
+        return false;
+    }
+    let bare = name.trim_start_matches('[').trim_end_matches(']');
+    bare.parse::<std::net::IpAddr>().is_ok() || app.names.iter().any(|n| n == name)
+}
+
 /// Host (DNS rebinding), Origin and token checks; marks the server active.
 async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
     let port = app.port.load(Ordering::Relaxed);
@@ -158,7 +175,17 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         .and_then(|h| h.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+    if app.lan {
+        // on the home network: only devices with a private address get in
+        let peer = req
+            .extensions()
+            .get::<ConnectInfo<std::net::SocketAddr>>()
+            .map(|c| c.0.ip());
+        if !peer.is_some_and(crate::is_private) {
+            return forbidden("only devices on your own network can open this map");
+        }
+    }
+    if !host_allowed(&app, &host, port) {
         return forbidden("unknown host");
     }
     app.touch();
@@ -300,7 +327,12 @@ async fn board(State(app): State<Arc<App>>, Query(q): Q) -> ApiResult {
 
 fn str_list(v: Option<&Value>) -> Vec<String> {
     v.and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).take(10_000).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .take(10_000)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -310,7 +342,10 @@ async fn view(State(app): State<Arc<App>>, body: Bytes) -> ApiResult {
     let root = s(&b, "root").filter(|r| !r.is_empty());
     let open = str_list(b.get("open"));
     let reveal = s(&b, "reveal").filter(|r| !r.is_empty());
-    let v = with_store(&app, move |s| s.view(root.as_deref(), &open, reveal.as_deref())).await?;
+    let v = with_store(&app, move |s| {
+        s.view(root.as_deref(), &open, reveal.as_deref())
+    })
+    .await?;
     let ms = (v.timings.total_ms * 10.0).round() / 10.0;
     let mut v = serde_json::to_value(&v).map_err(anyhow::Error::from)?;
     v["ms"] = json!(ms); // how long the store took
@@ -320,7 +355,10 @@ async fn view(State(app): State<Arc<App>>, body: Bytes) -> ApiResult {
 /// The cards left open on a zoom target: `?root=` (none for the top) → `{root, open}` (`open` null when
 /// nothing was saved).
 async fn view_state_get(State(app): State<Arc<App>>, Query(q): Q) -> ApiResult {
-    let root = q.get("root").cloned().filter(|r| !r.is_empty() && r != "root");
+    let root = q
+        .get("root")
+        .cloned()
+        .filter(|r| !r.is_empty() && r != "root");
     let r2 = root.clone();
     let open = with_store(&app, move |s| s.view_state(r2.as_deref())).await?;
     out(&app, json!({ "root": root, "open": open })).await
@@ -331,7 +369,10 @@ async fn view_state_set(State(app): State<Arc<App>>, body: Bytes) -> ApiResult {
     let b = body_json(&body);
     let root = s(&b, "root").filter(|r| !r.is_empty() && r != "root");
     if !b.get("open").is_some_and(Value::is_array) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "open must be a list of refs".into()));
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "open must be a list of refs".into(),
+        ));
     }
     let open = str_list(b.get("open"));
     with_store(&app, move |s| s.set_view_state(root.as_deref(), &open)).await?;
