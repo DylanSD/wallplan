@@ -22,11 +22,13 @@ behaviour, do what it does, and check by running it (`node skills/floorplan/scri
 |---|---|---|
 | `wallplan-core` | data model (`model.rs`), globs, classify, discover, ndjson | – |
 | `wallplan-extract` | per-file facts: `extract(src, lang, path) -> Extracted` | core |
-| `wallplan-scan` | discovery driver, read files in parallel, resolve imports, routes, http matching, packages, per-file health, summary text, writes scan NDJSON | core, extract |
-| `wallplan-build` | architecture.json + descriptions + scan → validated `Graph`; health; report; writes `graph.json` / `graph.ndjson` / exported `index.html` | core |
+| `wallplan-health` | health check: `find_issues(src, &ScanFile) -> Vec<FileIssue>` per file (used by scan) and map-wide checks (used by build) | core |
+| `wallplan-viewer` | the browser viewer assets embedded in the binary; `render(&Page) -> String`, `asset(path)` | core |
+| `wallplan-scan` | discovery driver, read files in parallel, resolve imports, routes, http matching, packages, summary text, writes scan NDJSON | core, extract, health |
+| `wallplan-build` | architecture.json + descriptions + scan → validated `Graph`; report; writes `graph.json` / `graph.ndjson` / self-contained `index.html` (via wallplan-viewer) | core, health, viewer |
 | `wallplan-store` | SQLite: import a `Graph`; board queries; user data (comments, edits, positions, flows, dismissals, history, undo) | core |
 | `wallplan-harness` | adapters that run an agent: claude, codex, pi, command, api | core |
-| `wallplan-server` | axum HTTP server on 127.0.0.1, token, API below, embedded viewer assets | core, store, harness |
+| `wallplan-server` | axum HTTP server on 127.0.0.1, token, API below; serves wallplan-viewer's page and assets | core, store, harness, viewer |
 | `wallplan` | the CLI binary | all |
 
 ## Map folder
@@ -179,3 +181,11 @@ wallplan init [root]            write a starter architecture.json from packages 
 
 Each crate has unit tests. Parity: `tests/parity/` compares wallplan's scan/build against the Node original
 on `tests/fixtures/*` and a few real repos (counts of files, edges, routes, http matches, unassigned).
+
+## Viewer page boot
+
+The page reads `window.WALLPLAN_BOOT`:
+- live (served): `{"server": true, "token": "<random>", "api": "/api", "engine": "claude"|"codex"|"pi"|null}`;
+  the page fetches `/api/meta`, then `/api/board?ref=…` as the person opens boards, and listens on `/api/events`.
+- self-contained (export, or index.html opened from disk): `{"server": false}` and `window.FLOORPLAN` holds the
+  whole graph, exactly as in Floorplan, read-only (no comments/edits, no Ask).

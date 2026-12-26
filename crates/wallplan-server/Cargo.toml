@@ -9,3 +9,6 @@ wallplan-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+wallplan-store.workspace = true
+wallplan-harness.workspace = true
+wallplan-viewer.workspace = true
