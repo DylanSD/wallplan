@@ -36,7 +36,7 @@ impl Glob {
             return Err(GlobError { glob: glob.chars().take(60).collect(), problem });
         }
         let g = tidy(glob);
-        let literal_prefix = g.split(|c| matches!(c, '*' | '?' | '{' | '[')).next().unwrap_or("").len();
+        let literal_prefix = g.split(['*', '?', '{', '[']).next().unwrap_or("").len();
         if !g.contains(['*', '?', '{', '[']) {
             return Ok(Glob { glob: glob.to_string(), specificity: g.len(), matcher: Matcher::Literal(g) });
         }
