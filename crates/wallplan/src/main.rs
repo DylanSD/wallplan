@@ -8,6 +8,8 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
 mod demo;
+mod hub;
+mod view;
 mod nas;
 
 #[derive(Parser)]
@@ -139,6 +141,26 @@ enum Cmd {
         #[command(subcommand)]
         what: NasCmd,
     },
+    /// Open a project's map from the NAS, without its code (its latest map of main, master or --branch)
+    View {
+        project: String,
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long, default_value_t = 4380)]
+        port: u16,
+        #[arg(long)]
+        no_open: bool,
+        /// Let other devices on your home network open it
+        #[arg(long)]
+        lan: bool,
+        #[arg(long)]
+        stay: bool,
+    },
+    /// A page for every device on your network: all projects on the NAS, and a one-line installer
+    Hub {
+        #[arg(long, default_value_t = 4300)]
+        port: u16,
+    },
 }
 
 #[derive(Subcommand)]
@@ -151,6 +173,8 @@ enum NasCmd {
     Push { root: Option<PathBuf> },
     /// What the NAS holds for this project
     Ls { root: Option<PathBuf> },
+    /// Put this program on the NAS as the build for this kind of machine, for `wallplan hub`'s installer
+    PublishBinary,
 }
 
 fn root_of(r: Option<PathBuf>) -> Result<PathBuf> {
@@ -386,8 +410,29 @@ fn main() -> Result<()> {
             let hits = store.search(&q.join(" "), 50)?;
             println!("{}", serde_json::to_string_pretty(&hits)?);
         }
+        Cmd::Nas { what: NasCmd::PublishBinary } => hub::publish_binary()?,
+        Cmd::Hub { port } => hub::run(port)?,
+        Cmd::View { project, branch, port, no_open, lan, stay } => {
+            let (root, sync, label) = view::prepare(&project, branch.as_deref())?;
+            println!("VIEW  {label} (from the NAS; asking questions needs the code, so it's off here)");
+            let bg = nas::Background::start(sync);
+            let rt = tokio::runtime::Runtime::new()?;
+            let res = rt.block_on(wallplan_server::serve(wallplan_server::ServeOptions {
+                map_dir: root.join("wallplan"),
+                root,
+                port,
+                engine: None,
+                model: None,
+                open_browser: !no_open,
+                lan,
+                stay,
+            }));
+            bg.finish();
+            res?;
+        }
         Cmd::Nas { what } => {
             let (root, act) = match what {
+                NasCmd::PublishBinary => unreachable!(),
                 NasCmd::Status { root } => (root, "status"),
                 NasCmd::Pull { root } => (root, "pull"),
                 NasCmd::Push { root } => (root, "push"),

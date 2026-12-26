@@ -463,7 +463,7 @@ pub fn lan_address() -> Option<std::net::IpAddr> {
 }
 
 /// The names other devices may use for this machine: its host name and `<name>.local`.
-fn machine_names() -> Vec<String> {
+pub fn machine_names() -> Vec<String> {
     let name = std::process::Command::new("hostname")
         .output()
         .ok()

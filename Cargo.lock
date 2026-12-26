@@ -1833,9 +1833,11 @@ name = "wallplan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "clap",
  "open",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "wallplan-build",
