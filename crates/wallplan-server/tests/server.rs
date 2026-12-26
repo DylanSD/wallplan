@@ -1,0 +1,476 @@
+//! The server with a real listener on 127.0.0.1.
+
+use reqwest::header::{HeaderMap, HeaderValue};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::Duration;
+use wallplan_server::{start, Running, ServeOptions};
+
+const GRAPH: &str = r#"{"t":"meta","schema":"wallplan/graph@1","compat":"floorplan/graph@1","meta":{"rootName":"shop"},"project":{"name":"Shop","summary":"a shop"}}
+{"t":"node","id":"web","parent":null,"label":"Website","kind":"ui","summary":"the site"}
+{"t":"node","id":"api","parent":null,"label":"API","kind":"service","summary":"the server"}
+{"t":"package","id":"pkg:api","dir":"api","name":"api","kind":"cargo"}
+{"t":"package","id":"pkg:api/db","dir":"api/db","name":"db","kind":"folder","parent":"pkg:api"}
+{"t":"file","p":"web/app.js","n":"web","r":null,"l":"javascript","loc":10,"name":"App","d":"the app"}
+{"t":"file","p":"api/main.rs","n":"api","r":null,"l":"rust","loc":20,"name":"Main","d":"starts","pkg":"pkg:api"}
+{"t":"file","p":"api/db/a.rs","n":"api","r":null,"l":"rust","loc":7,"name":"A","d":"","pkg":"pkg:api/db"}
+{"t":"route","f":"api/main.rs","m":"GET","p":"/items","l":4,"h":"items","name":"List items","d":"lists"}
+{"t":"link","a":"f:web/app.js","b":"r:0","k":"http","w":1}
+{"t":"link","a":"f:web/app.js","b":"f:api/main.rs","k":"http","w":2}
+{"t":"link","a":"f:api/main.rs","b":"f:api/db/a.rs","k":"import","w":1}
+{"t":"flow","id":"buy","title":"Buying","description":"","steps":[{"ref":"n:web","note":"click"},{"ref":"r:0","note":"list"}]}
+{"t":"health","summary":{"high":1,"medium":0,"low":0},"issues":[{"id":"secret:1","kind":"secret","severity":"high","title":"A key","locations":[{"file":"api/main.rs","line":3}]}]}
+{"t":"end"}
+"#;
+
+struct T {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    map: std::path::PathBuf,
+    srv: Running,
+    c: reqwest::Client,
+}
+
+async fn setup(engine: Option<wallplan_harness::Engine>) -> T {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let map = root.join("wallplan");
+    std::fs::create_dir_all(&map).unwrap();
+    std::fs::write(map.join("graph.ndjson"), GRAPH).unwrap();
+    let srv = start(ServeOptions {
+        root: root.clone(),
+        map_dir: map.clone(),
+        port: 0,
+        engine,
+        model: None,
+        open_browser: false,
+    })
+    .await
+    .unwrap();
+    let mut h = HeaderMap::new();
+    h.insert(
+        "x-wallplan-token",
+        HeaderValue::from_str(&srv.token).unwrap(),
+    );
+    let c = reqwest::Client::builder()
+        .default_headers(h)
+        .build()
+        .unwrap();
+    T {
+        _dir: dir,
+        root,
+        map,
+        srv,
+        c,
+    }
+}
+
+impl T {
+    fn url(&self, p: &str) -> String {
+        format!("{}{p}", self.srv.url)
+    }
+    async fn get(&self, p: &str) -> Value {
+        let r = self.c.get(self.url(p)).send().await.unwrap();
+        assert_eq!(r.status(), 200, "GET {p}");
+        r.json().await.unwrap()
+    }
+    async fn send(&self, m: reqwest::Method, p: &str, body: Value) -> Value {
+        let r = self
+            .c
+            .request(m.clone(), self.url(p))
+            .body(body.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{m} {p}");
+        r.json().await.unwrap()
+    }
+}
+
+/// A raw request, to send headers reqwest won't (a foreign Host).
+fn raw(port: u16, host: &str, path: &str, token: &str) -> String {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nx-wallplan-token: {token}\r\nConnection: close\r\n\r\n").unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out
+}
+
+#[tokio::test]
+async fn token_host_and_origin_are_checked() {
+    let t = setup(None).await;
+    let plain = reqwest::Client::new();
+    assert_eq!(
+        plain
+            .get(t.url("/api/board"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let wrong = plain
+        .get(t.url("/api/board"))
+        .header("x-wallplan-token", "nope")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), 403);
+    // Floorplan's header name works too
+    let fp = plain
+        .get(t.url("/api/board"))
+        .header("x-floorplan-token", &t.srv.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fp.status(), 200);
+    // meta is open, and says whether the token was right
+    let m: Value = plain
+        .get(t.url("/api/meta"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(m["token"]["ok"], false);
+    assert_eq!(t.get("/api/meta").await["token"]["ok"], true);
+
+    let port = t.srv.port;
+    let tok = t.srv.token.clone();
+    let (evil, local, good) = tokio::task::spawn_blocking(move || {
+        (
+            raw(port, &format!("evil.example:{port}"), "/api/board", &tok),
+            raw(port, &format!("localhost:{port}"), "/api/board", &tok),
+            raw(port, &format!("127.0.0.1:{port}"), "/", ""),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(evil.starts_with("HTTP/1.1 403"), "{evil}");
+    assert!(local.starts_with("HTTP/1.1 200"), "{local}");
+    assert!(good.starts_with("HTTP/1.1 200"));
+    assert!(
+        good.contains("WALLPLAN_BOOT") || good.contains(&t.srv.token),
+        "the page carries the boot token"
+    );
+
+    let cross =
+        t.c.get(t.url("/api/board"))
+            .header("origin", "http://evil.example")
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(cross.status(), 403);
+    let same =
+        t.c.get(t.url("/api/board"))
+            .header("origin", format!("http://127.0.0.1:{port}"))
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(same.status(), 200);
+    t.srv.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn meta_board_and_file() {
+    let t = setup(None).await;
+    let m = t.get("/api/meta").await;
+    assert_eq!(m["project"]["name"], "Shop");
+    assert_eq!(m["counts"]["files"], 3);
+    assert_eq!(m["counts"]["routes"], 1);
+    assert_eq!(m["health"]["summary"]["high"], 1);
+    assert_eq!(m["flows"][0]["steps"][1]["ref"], "r:0");
+    assert_eq!(m["server"]["ask"], false);
+
+    let b = t.get("/api/board").await;
+    assert_eq!(b["children"].as_array().unwrap().len(), 2);
+    assert_eq!(b["children"][0]["ref"], "n:web");
+    assert_eq!(b["children"][0]["type"], "node");
+    assert_eq!(
+        b["links"][0],
+        json!({ "a": "n:web", "b": "n:api", "k": "http", "w": 3, "n": 2 })
+    );
+    let b = t.get("/api/board?ref=n:api").await;
+    let refs: Vec<&str> = b["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(refs, vec!["pkg:api/db", "f:api/main.rs"]);
+    assert_eq!(b["crumbs"][1]["label"], "API");
+    let r =
+        t.c.get(t.url("/api/board?ref=n:nope"))
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(r.status(), 404);
+
+    t.send(reqwest::Method::POST, "/api/edits", json!({ "ref": "r:0", "field": "name", "value": "Item list" })).await;
+    let edits = t.get("/api/edits").await;
+    assert_eq!(edits["edits"][0]["ref"], "r:0");
+    assert_eq!(edits["edits"][0]["key"], "GET /items");
+    let f = t.get("/api/file?path=api/main.rs").await;
+    assert_eq!(f["routes"][0]["label"], "Item list");
+    assert_eq!(f["routes"][0]["ref"], "r:0");
+    assert_eq!(f["routes"][0]["key"], "GET /items");
+    assert_eq!(f["in"].as_array().unwrap().len(), 2);
+    let s = t.get("/api/search?q=items").await;
+    assert_eq!(s["results"][0]["ref"], "r:0");
+    t.srv.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn graph_streams_as_ndjson() {
+    let t = setup(None).await;
+    let r = t.c.get(t.url("/api/graph.ndjson")).send().await.unwrap();
+    assert_eq!(r.headers()["content-type"], "application/x-ndjson");
+    let text = r.text().await.unwrap();
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["t"], "meta");
+    assert_eq!(lines.last().unwrap()["t"], "end");
+    assert_eq!(lines.iter().filter(|l| l["t"] == "file").count(), 3);
+    assert!(lines.iter().any(|l| l["t"] == "link" && l["b"] == "r:0"));
+    t.srv.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn comments_edits_undo_and_events() {
+    let t = setup(None).await;
+    // listen for changes (the viewer reads SSE through fetch)
+    let mut ev = t.c.get(t.url("/api/events")).send().await.unwrap();
+    assert_eq!(ev.headers()["content-type"], "text/event-stream");
+    let first = ev.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("hello"));
+
+    let c = t
+        .send(
+            reqwest::Method::POST,
+            "/api/comments",
+            json!({ "ref": "n:api", "body": "why?", "author": "ann" }),
+        )
+        .await;
+    let id = c["comment"]["id"].as_i64().unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(5), ev.chunk())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&got).contains("event: changed"));
+    t.send(
+        reqwest::Method::POST,
+        "/api/comments",
+        json!({ "ref": "n:api", "body": "legacy", "parent_id": id }),
+    )
+    .await;
+    let list = t.get("/api/comments?ref=n:api").await;
+    let list = list["comments"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1]["parent_id"], id);
+    assert_eq!(t.get("/api/board").await["children"][1]["comments"], 1);
+    let p = t
+        .send(
+            reqwest::Method::PATCH,
+            "/api/comments",
+            json!({ "id": id, "resolved": true }),
+        )
+        .await;
+    assert!(p["comment"]["resolved_at"].is_string());
+    t.send(
+        reqwest::Method::DELETE,
+        "/api/comments",
+        json!({ "id": id }),
+    )
+    .await;
+    assert!(t.get("/api/comments?ref=n:api").await["comments"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let u = t.send(reqwest::Method::POST, "/api/undo", json!({})).await;
+    assert_eq!(u["undone"]["action"], "comment.delete");
+    assert_eq!(
+        t.get("/api/comments?ref=n:api").await["comments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let e = t
+        .send(
+            reqwest::Method::POST,
+            "/api/edits",
+            json!({ "ref": "n:web", "field": "label", "value": "Storefront" }),
+        )
+        .await;
+    assert_eq!(e["card"]["label"], "Storefront");
+    assert_eq!(
+        t.get("/api/board").await["children"][0]["label"],
+        "Storefront"
+    );
+    t.send(
+        reqwest::Method::POST,
+        "/api/positions",
+        json!({ "board": "root", "ref": "n:web", "x": 5, "y": 6 }),
+    )
+    .await;
+    let b = t.get("/api/board").await;
+    assert_eq!(b["children"][0]["pos"], json!({ "x": 5.0, "y": 6.0 }));
+    assert_eq!(b["positions"][0]["ref"], "n:web");
+    t.send(
+        reqwest::Method::DELETE,
+        "/api/edits",
+        json!({ "ref": "n:web", "field": "label" }),
+    )
+    .await;
+    assert_eq!(t.get("/api/board").await["children"][0]["label"], "Website");
+    assert!(
+        t.get("/api/history").await["history"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 5
+    );
+
+    // Floorplan-shaped flows and dismissals
+    let f = t.send(reqwest::Method::POST, "/api/flows", json!({ "flow": { "id": "mine", "title": "Mine", "steps": [{ "ref": "n:web", "note": "" }, { "ref": "n:api", "note": "" }] } })).await;
+    assert_eq!(f["flows"][0]["id"], "mine");
+    let d = t
+        .send(
+            reqwest::Method::POST,
+            "/api/health/dismissed",
+            json!({ "id": "secret:1", "locations": ["api/main.rs:3"], "reason": "test" }),
+        )
+        .await;
+    assert_eq!(d["dismissed"][0]["id"], "secret:1");
+    assert_eq!(t.get("/api/meta").await["health"]["summary"]["high"], 0);
+    let x =
+        t.c.post(t.url("/api/export"))
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(x.status(), 200);
+    assert!(x.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .contains("shop-map.html"));
+    drop(ev);
+    t.srv.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn ask_streams_an_answer_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("agent.sh");
+    std::fs::write(&script, "#!/bin/sh\ncat >/dev/null\necho '{\"title\":\"Items\",\"answer\":\"See [[r:GET /items]]\",\"items\":[{\"id\":\"r:GET /items\",\"note\":\"lists\"},{\"id\":\"f:web/app.js\",\"note\":\"calls it\"}],\"steps\":[],\"followups\":[\"why?\"]}'\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let t = setup(Some(wallplan_harness::Engine::Command(
+        script.display().to_string(),
+    )))
+    .await;
+    let r =
+        t.c.post(t.url("/api/ask"))
+            .body(json!({ "question": "where are items listed?" }).to_string())
+            .send()
+            .await
+            .unwrap();
+    assert_eq!(r.headers()["content-type"], "text/event-stream");
+    let text = tokio::time::timeout(Duration::from_secs(30), r.text())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(text.contains("event: board"), "{text}");
+    let board_line = text
+        .lines()
+        .skip_while(|l| *l != "event: board")
+        .nth(1)
+        .unwrap();
+    let board: Value = serde_json::from_str(board_line.strip_prefix("data: ").unwrap()).unwrap();
+    assert_eq!(board["title"], "Items");
+    assert_eq!(board["items"][0]["card"]["label"], "List items");
+    assert_eq!(board["items"][0]["ref"], "r:0");
+    assert_eq!(board["links"][0]["a"], "f:web/app.js");
+    assert!(
+        board["session"].is_string(),
+        "non-Claude engines get a server-side session"
+    );
+    assert!(text.contains("event: done"));
+    t.srv.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn ask_without_engine_says_so() {
+    let t = setup(None).await;
+    let text =
+        t.c.post(t.url("/api/ask"))
+            .body(r#"{"question":"hi"}"#)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+    assert!(text.contains("event: error") && text.contains("cli_missing"));
+    t.srv.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn state_file_running_and_stop() {
+    let t = setup(None).await;
+    let map = t.map.clone();
+    assert!(Path::new(&map.join(".cache/server.json")).exists());
+    let m2 = map.clone();
+    let url = tokio::task::spawn_blocking(move || wallplan_server::running(&m2))
+        .await
+        .unwrap();
+    assert_eq!(url.as_deref(), Some(t.srv.url.as_str()));
+    let m3 = map.clone();
+    assert!(
+        tokio::task::spawn_blocking(move || wallplan_server::stop(&m3))
+            .await
+            .unwrap()
+            .unwrap()
+    );
+    tokio::time::timeout(Duration::from_secs(10), t.srv.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!map.join(".cache/server.json").exists());
+    assert!(wallplan_server::running(&map).is_none());
+    let _ = t.root;
+}
+
+#[tokio::test]
+async fn idle_server_stops_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let map = dir.path().join("wallplan");
+    std::fs::create_dir_all(&map).unwrap();
+    std::fs::write(map.join("graph.ndjson"), GRAPH).unwrap();
+    let srv = wallplan_server::start_with_idle(
+        ServeOptions {
+            root: dir.path().into(),
+            map_dir: map,
+            port: 0,
+            engine: None,
+            model: None,
+            open_browser: false,
+        },
+        Duration::from_millis(300),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), srv.wait())
+        .await
+        .unwrap()
+        .unwrap();
+}

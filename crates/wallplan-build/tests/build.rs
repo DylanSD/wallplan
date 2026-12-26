@@ -21,7 +21,7 @@ fn file(p: &str, loc: u64) -> ScanFile {
         loc,
         h: Some(format!("h-{p}")),
         sig: Some(format!("s-{p}")),
-        symbols: vec![Symbol { name: "main".into(), kind: "function".into(), line: 1, default: false }],
+        symbols: vec![Symbol { name: "main".into(), kind: "function".into(), line: 1, default: false, ..Default::default() }],
         ..Default::default()
     }
 }
@@ -38,7 +38,7 @@ fn scan() -> Scan {
             ScanEdge { from: "web/app.tsx".into(), to: "web/cart/index.ts".into(), names: vec!["Cart".into()], count: 1, dynamic: false },
             ScanEdge { from: "api/server.ts".into(), to: "api/db.ts".into(), names: vec![], count: 3, dynamic: false },
         ],
-        routes: vec![Route { method: "POST".into(), path: "/api/orders".into(), file: Some("api/server.ts".into()), line: 7, framework: None, handler: Some("createOrder".into()), auth: None, router: None }],
+        routes: vec![Route { method: "POST".into(), path: "/api/orders".into(), file: Some("api/server.ts".into()), line: 7, framework: None, handler: Some("createOrder".into()), auth: None, router: None, ..Default::default() }],
         http: vec![HttpMatch { from: "web/cart/index.ts".into(), to: "api/server.ts".into(), route: "POST /api/orders".into(), line: 4 }],
         packages: vec![
             Package { id: "pkg:web".into(), dir: "web".into(), name: "web".into(), kind: "npm".into(), manifest: Some("web/package.json".into()), parent: None, files: 0, loc: 0 },

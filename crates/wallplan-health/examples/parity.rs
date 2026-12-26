@@ -15,6 +15,7 @@ fn route(v: &Value) -> Option<Route> {
         handler: v.get("handler").and_then(|x| x.as_str()).map(String::from),
         auth: v.get("auth").and_then(|x| x.as_bool()),
         router: v.get("var").and_then(|x| x.as_str()).map(String::from),
+        ..Default::default()
     })
 }
 

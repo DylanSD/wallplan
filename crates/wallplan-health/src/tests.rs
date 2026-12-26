@@ -452,6 +452,7 @@ impl Project {
             handler: handler.map(String::from),
             auth: None,
             router: None,
+            ..Default::default()
         });
         self
     }
