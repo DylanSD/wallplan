@@ -61,7 +61,7 @@ pub struct Symbol {
 }
 
 /// One import statement as written, before it is resolved to a file or package.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct Import {
     /// What was imported, as written: `./util`, `react`, `app.models`, `crate::store`.
     pub spec: String,
