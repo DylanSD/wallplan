@@ -1,0 +1,12 @@
+[package]
+name = "wallplan-extract"
+description = "Per-file facts for wallplan: imports, definitions, routes, web requests, hosts, docstrings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wallplan-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true

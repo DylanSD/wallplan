@@ -10,6 +10,7 @@ repository = "https://github.com/DylanSD/wallplan"
 
 [workspace.dependencies]
 wallplan-core = { path = "crates/wallplan-core" }
+wallplan-extract = { path = "crates/wallplan-extract" }
 wallplan-scan = { path = "crates/wallplan-scan" }
 wallplan-build = { path = "crates/wallplan-build" }
 wallplan-store = { path = "crates/wallplan-store" }
