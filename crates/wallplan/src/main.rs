@@ -7,6 +7,8 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
+mod demo;
+
 #[derive(Parser)]
 #[command(name = "wallplan", version, about = "An interactive, plain-English map of a codebase", long_about = None)]
 struct Cli {
@@ -71,6 +73,22 @@ enum Cmd {
         root: Option<PathBuf>,
         #[arg(long)]
         no_open: bool,
+    },
+    /// Try it without a codebase: write a made-up online shop, map it, and open the map
+    Demo {
+        /// Where to write the shop (default: a wallplan-demo folder in the system's temp folder)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Components per screen area; 8 makes about 330 files, 60 about 2,500
+        #[arg(long, default_value_t = 8)]
+        scale: usize,
+        #[arg(long, default_value_t = 4378)]
+        port: u16,
+        #[arg(long)]
+        no_open: bool,
+        /// Write and map it, but don't start the server
+        #[arg(long)]
+        no_serve: bool,
     },
     /// Serve the map on 127.0.0.1
     Serve {
@@ -236,21 +254,14 @@ fn main() -> Result<()> {
         }
         Cmd::Map { root, no_open } => {
             let root = root_of(root)?;
-            let r = scan(&root, 2048, false)?;
-            let map = map_of(&root);
-            let arch_file = map.join("architecture.json");
-            if !arch_file.exists() {
-                let arch = wallplan_build::init_architecture(&r.scan);
-                std::fs::create_dir_all(&map)?;
-                std::fs::write(&arch_file, serde_json::to_string_pretty(&arch)? + "\n")?;
-                println!("no architecture.json yet: wrote a starter one from the code's packages");
-            }
-            let out = build(&root)?;
-            println!("{}", out.report);
-            if !out.errors.is_empty() {
-                std::process::exit(1);
-            }
-            serve(&root, 4378, None, None, !no_open)?;
+            map_and_serve(&root, 4378, !no_open, true)?;
+        }
+        Cmd::Demo { dir, scale, port, no_open, no_serve } => {
+            let dir = dir.unwrap_or_else(|| std::env::temp_dir().join("wallplan-demo"));
+            let n = demo::write(&dir, scale)?;
+            let root = dir.canonicalize()?;
+            println!("DEMO  wrote a made-up shop ({n} files) to {}", root.display());
+            map_and_serve(&root, port, !no_open, !no_serve)?;
         }
         Cmd::Serve { root, port, engine, model, no_open, stop } => {
             let root = root_of(root)?;
@@ -299,6 +310,28 @@ fn pick_engine(name: Option<&str>) -> Result<wallplan_harness::Engine> {
         Some(cmd) => Engine::Command(cmd.into()),
         None => wallplan_harness::detect().into_iter().next().context("no agent found: install Claude Code, Codex or pi, or pass --engine")?,
     })
+}
+
+/// Scan, write a starter architecture.json when there is none, build, then serve.
+fn map_and_serve(root: &Path, port: u16, open_browser: bool, serve_it: bool) -> Result<()> {
+    let r = scan(root, 2048, false)?;
+    let map = map_of(root);
+    let arch_file = map.join("architecture.json");
+    if !arch_file.exists() {
+        let arch = wallplan_build::init_architecture(&r.scan);
+        std::fs::create_dir_all(&map)?;
+        std::fs::write(&arch_file, serde_json::to_string_pretty(&arch)? + "\n")?;
+        println!("no architecture.json yet: wrote a starter one from the code's packages");
+    }
+    let out = build(root)?;
+    println!("{}", out.report);
+    if !out.errors.is_empty() {
+        std::process::exit(1);
+    }
+    if serve_it {
+        serve(root, port, None, None, open_browser)?;
+    }
+    Ok(())
 }
 
 fn serve(root: &Path, port: u16, engine: Option<String>, model: Option<String>, open_browser: bool) -> Result<()> {

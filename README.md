@@ -36,17 +36,40 @@ With an agent installed, let it write the plain-English names:
 wallplan describe --run --engine claude   # or codex, pi, api
 ```
 
+No codebase handy? `wallplan demo` writes a made-up online shop (a web app, an API it calls, background jobs and a
+shared package, about 270 files) to a temp folder, maps it and opens it. `--scale 60` makes it about 2,500 files.
+
+## Finding your way around the map
+
+The map starts with a few big parts and never shows more than 7 things at one level; bigger levels are split into
+named groups (by package and folder first, then by which files use each other).
+
+- **Double-click** a card (or Enter) to zoom into it; the breadcrumb or Backspace zooms back out.
+- **+** on a card (or Space) opens it in place, so you see inside it next to everything else; open as deep as you like.
+- Lines join whatever is visible on each end. Only the strongest show at first; hover a card for all of its lines.
+- What you opened is remembered, and renamed groups keep their names when the map is rebuilt.
+
 ## Commands
 
 ```
-wallplan scan | build | refresh | init | describe [--run] | map | serve | export | query | engines
+wallplan scan | build | refresh | init | describe [--run] | map | demo | serve | export | query | engines
+wallplan --map-dir DIR ...      # keep the map outside the codebase (also WALLPLAN_MAP_DIR)
 ```
+
+## Testing
+
+```bash
+scripts/test.sh           # everything: Rust tests, lint, and headless Chrome on a stand-in server, an export and the demo
+scripts/test.sh --quick   # Rust tests and lint only, no Chrome
+```
+
+The browser suite (`crates/wallplan-viewer/tests/browser`) saves a screenshot of every step; the script prints where.
 
 See [docs/rust/CONTRACT.md](docs/rust/CONTRACT.md) for how the crates fit together.
 
 ## Status
 
-Work in progress on the `rust-rewrite` branch.
+Work in progress.
 
 ## License
 
