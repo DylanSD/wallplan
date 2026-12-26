@@ -600,6 +600,54 @@ body.no-pkgs .pkgbox { display: none; }
 .ask-stream { white-space: pre-wrap; color: var(--text-2); font-size: 12.5px; line-height: 1.55; max-height: 160px; overflow: auto; margin-top: 8px; }
 .credit { color: var(--text-3); font-size: 12px; line-height: 1.6; }
 .credit a { color: var(--text-2); }
+/* ---------- wallplan: the grouped view (docs/rust/VIEW.md): cards open in place as boxes, to any depth ---------- */
+:root { --n-group: #d9b87a; --n-folder: #a3a3a3; --box-line: rgba(var(--ink), .13); --box-bg: rgba(var(--ink), .025); }
+:root[data-theme="light"] { --n-group: #946419; --n-folder: #666666; }
+.node .card.still, .tbox.still .tboxin { animation: none; }
+.node.leaving, .tbox.leaving { opacity: 0; transition: opacity .16s linear; pointer-events: none; }
+.node.leaving .card, .tbox.leaving .tboxin { pointer-events: none; }
+/* a group: a few cards stacked, so it reads as "several things" before you open it */
+.card.group { overflow: visible; background: var(--surface); box-shadow: 5px 5px 0 -1px var(--surface), 5px 5px 0 0 rgba(var(--ink), .13), 10px 10px 0 -1px var(--surface), 10px 10px 0 0 rgba(var(--ink), .08), var(--shadow-card); }
+.node:hover .card.group, .node.sel .card.group { box-shadow: 5px 5px 0 -1px var(--surface-hover), 5px 5px 0 0 rgba(var(--ink), .2), 10px 10px 0 -1px var(--surface-hover), 10px 10px 0 0 rgba(var(--ink), .12), 0 0 0 1.5px rgba(var(--ink), .5), var(--shadow-lift); }
+.card.group .desc, .card.group .title { overflow: hidden; }
+.card.folder { background: var(--dir-bg); box-shadow: inset 0 0 0 1px rgba(var(--ink), .06); }
+.card .gc { font-size: 11.5px; font-weight: 600; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border-radius: 999px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
+/* the expand-in-place toggle on a card, and on an open box's header */
+.xp { position: absolute; top: 12px; right: 12px; width: 26px; height: 26px; border-radius: 9px; border: 0; display: grid; place-items: center; cursor: pointer; color: var(--text-2); background: rgba(var(--ink), .06); pointer-events: auto; padding: 0; }
+.xp:hover { background: rgba(var(--ink), .14); color: var(--text); }
+.xp:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.xp svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.card.has-xp .head { padding-right: 30px; }
+.tbox foreignObject { overflow: visible; pointer-events: none; }
+.tboxin { width: 100%; height: 100%; border-radius: 26px; border: 1.5px solid var(--box-line); background: var(--box-bg); pointer-events: none; position: relative; animation: fadeIn .3s var(--ease) both; }
+.tbox.d1 .tboxin { background: rgba(var(--ink), .035); } .tbox.d2 .tboxin { background: rgba(var(--ink), .045); } .tbox.d3 .tboxin { background: rgba(var(--ink), .055); }
+.tbox.group .tboxin { border-style: dashed; }
+.tbh { pointer-events: auto; display: flex; align-items: center; gap: 9px; height: 40px; margin: 8px 10px 0 12px; padding: 0 4px 0 6px; border-radius: 14px; cursor: pointer; color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.tbh:hover { background: rgba(var(--ink), .045); }
+.tbh .ico { width: 26px; height: 26px; border-radius: 9px; } .tbh .ico svg { width: 13px; height: 13px; }
+.tbh b { color: var(--text); font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tbh .pk { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.tbh .xp { position: static; flex: none; }
+.tbox.sel .tboxin { border-color: rgba(var(--ink), .5); box-shadow: 0 0 0 5px rgba(var(--ink), .04); }
+.tbox.flash .tboxin { animation: flash 1.2s var(--ease) 2; }
+svg.dim .tbox:not(.hl) .tbh { opacity: .45; }
+.edge .trace { transition: opacity .2s var(--ease); }
+.edge.tw .trace { stroke-opacity: var(--eo, .5); }
+/* a crowded board draws its strongest lines only; the rest come forward for the card under the pointer or selected */
+svg:not(.all-lines) .edge.minor:not(.hl):not(.hv) { display: none; }
+svg.hov .edge.tw:not(.hv) { opacity: .1; }
+svg.hov .edge.hv .trace { stroke-opacity: .95; }
+svg.hov .edge.hv .ecount { opacity: 1; }
+#morelines { position: absolute; left: 18px; top: 150px; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 14px; border-radius: 999px; font-size: 13px; color: var(--text-2); }
+#morelines[hidden] { display: none; }
+#morelines button { border: 0; border-radius: 999px; padding: 5px 11px; font: inherit; font-weight: 500; color: var(--text); background: rgba(var(--ink), .08); cursor: pointer; }
+#morelines button:hover { background: rgba(var(--ink), .14); }
+.edge.tw:hover .trace, .edge.tw.hl .trace { stroke-opacity: 1; }
+.edge.fresh .trace { animation: fadeIn .35s var(--ease) both; }
+.tboxes ~ g .port, .tboxes ~ .edges .port { pointer-events: none; }
+.ecount { font: 600 11px var(--sans); fill: var(--text-2); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; pointer-events: none; opacity: 0; transition: opacity .15s; }
+.edge:hover .ecount, .edge.hl .ecount { opacity: 1; }
+.tmore .card { border: 1.5px dashed rgba(var(--ink), .18); background: transparent; box-shadow: none; }
 </style>
 </head>
 <body>
@@ -612,6 +660,7 @@ body.no-pkgs .pkgbox { display: none; }
     <button id="z-fit" title="Fit to screen (F)"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button id="z-in" title="Zoom in (+)"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
+  <div id="morelines" class="glass" hidden role="status"><span></span><button type="button">Show all</button></div>
   <div id="flowbar" class="glass" hidden></div>
   <div id="ask">
     <div id="ask-sheet" class="glass" hidden></div>
@@ -676,6 +725,15 @@ async function liveGraph() {
     return null;
   }
   m ||= {};
+  // the grouped view (VIEW.md): a server that keeps the open cards per zoom target also answers /api/view
+  let tree = null;
+  try {
+    const root = new URLSearchParams(location.hash.slice(1)).get('v');
+    const top = !root || root === 'root' || root.startsWith('q:');
+    const asList = (vs) => (Array.isArray(vs?.open) ? vs.open.map(String) : []);
+    tree = { states: new Map([['root', asList(await WP.api('GET', '/view-state'))]]) };
+    if (!top) { try { tree.states.set(root, asList(await WP.api('GET', '/view-state?root=' + encodeURIComponent(root)))); } catch {} }
+  } catch (e) { if (e?.status !== 404 && e?.status !== 405) console.warn('wallplan: no grouped view', e?.message || e); }
   const meta = { ...(m.meta || {}) };
   meta.counts = { ...(m.counts || {}), ...(meta.counts || {}) };
   const project = m.project || { name: meta.rootName || 'Project', summary: '' };
@@ -685,7 +743,7 @@ async function liveGraph() {
     files: [], routes: [], links: [],
     flows: Array.isArray(m.flows) ? m.flows : [], tour: Array.isArray(m.tour) ? m.tour : [],
     ...(m.health ? { health: m.health } : {}), screens: Array.isArray(m.screens) ? m.screens : [], ...(m.recent ? { recent: m.recent } : {}),
-    live: { counts: { ...meta.counts, ...(m.counts || {}) } },
+    live: { counts: { ...meta.counts, ...(m.counts || {}) }, tree, view: m.view || meta.view || null },
   };
 }
 // who answers questions and takes "Fix with …" prompts: the CLI the map server runs, else the agent that built the map.
@@ -849,6 +907,11 @@ const P = {
   comment: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+  group: '<rect x="3" y="9" width="14" height="11" rx="2.5"/><path d="M7 6h11.5A2.5 2.5 0 0 1 21 8.5V16"/><path d="M10 3h9"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>',
+  minus: '<path d="M6 12h12"/>',
+  zoomin: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24">${P[k] || P.file}</svg>`;
 const iconI = (k) => `<svg class="i" viewBox="0 0 24 24">${P[k] || P.file}</svg>`;
@@ -904,6 +967,39 @@ for (const f of G.files) {
   const handlers = new Set(rs.map((i) => routes[i].h));
   rs.forEach((i) => addChild('f:' + f.p, 'r:' + i));
   (f.s || []).forEach((s, i) => { if (!handlers.has(s[0])) addChild('f:' + f.p, `s:${f.p}#${i}`); });
+}
+
+// ---------- the grouped view's tree (docs/rust/VIEW.md) ----------
+// One tree for the whole map: parts > packages > folders > files > endpoints, with named groups wherever a level
+// would hold more than maxPerLevel things. Self-contained, it comes whole in G.tree; served, a piece at a time from
+// POST /api/view. When it's there, parentOf / kids / chain() follow the tree, so search, flows and the panel do too.
+const TREE = LIVE ? !!G.live?.tree : Array.isArray(G.tree) && G.tree.length > 0;
+const MAX_PER = clamp(Math.round(+(G.meta.view?.maxPerLevel ?? G.view?.maxPerLevel ?? G.live?.view?.maxPerLevel ?? 7)) || 7, 2, 40);
+const tnodes = new Map(); // ref -> tree record { ref, parent, type, label, summary, files, loc, children, order, expandable }
+const tkids = new Map();  // self-contained: parent -> child refs, in order
+const treeKnown = new Set(); // served: refs whose place in the tree (parent chain) is known
+if (TREE && !LIVE) {
+  const rootRefs = new Set(G.tree.filter((t) => t && t.type === 'root').map((t) => String(t.ref)));
+  // routes are r:<index> here; a tree that names them by "METHOD /path" is read the same way
+  const norm = (r) => {
+    r = String(r ?? '');
+    const m = /^r:([A-Z]+) (.*)$/.exec(r);
+    if (m) { const i = routes.findIndex((x) => x.m === m[1] && x.p === m[2]); if (i >= 0) return 'r:' + i; }
+    return r;
+  };
+  parentOf.clear(); kids.clear();
+  for (const t of G.tree) {
+    if (!t || t.ref == null || t.type === 'root') continue;
+    const ref = norm(t.ref), parent = t.parent == null || rootRefs.has(String(t.parent)) ? 'root' : norm(t.parent);
+    if (tnodes.has(ref)) continue; // each ref sits in one place
+    tnodes.set(ref, { ...t, ref, parent });
+    if (!tkids.has(parent)) tkids.set(parent, []);
+    tkids.get(parent).push(ref);
+  }
+  const ord = (x) => +(tnodes.get(x).order ?? 0);
+  for (const [p, list] of tkids) { list.sort((a, b) => ord(a) - ord(b)); kids.set(p, list.slice()); for (const k of list) parentOf.set(k, p); }
+  // exports aren't cards in the grouped view, but search and flows still find them under their file
+  for (const f of G.files) (f.s || []).forEach((s, i) => { if (parentOf.has('f:' + f.p)) parentOf.set(`s:${f.p}#${i}`, 'f:' + f.p); });
 }
 
 const chainCache = new Map();
@@ -1041,7 +1137,7 @@ function ensureBoard(container) {
 }
 /** Makes sure the page knows where a ref sits (its parent chain), loading its board if need be. */
 async function ensureKnown(ref) {
-  if (!LIVE || !ref || ref === 'root' || ref.startsWith('q:') || ref.startsWith('x:')) return;
+  if (!LIVE || TREE || !ref || ref === 'root' || ref.startsWith('q:') || ref.startsWith('x:')) return;
   if (ref.startsWith('m:')) ref = 'f:' + ref.slice(2);
   if (parentOf.has(ref) && liveNames.has(ref)) return;
   try { await ensureBoard(ref); } catch {}
@@ -1052,11 +1148,12 @@ function dropBoards(which) { for (const k of which ? [].concat(which) : [...live
 /** The links a card's own panel counts: from the board it sits on, else from its own board. */
 const linksAround = (item) => {
   if (!LIVE) return G.links;
+  if (TREE) return state.view?.tree ? state.view.edges : [];
   const own = liveBoards.get(parentOf.get(item) || 'root')?.links;
   return own?.some((l) => l.a === item || l.b === item) ? own : liveBoards.get(item)?.links || own || [];
 };
 const allLiveLinks = () => [...liveBoards.values()].flatMap((b) => b.links);
-const knownRef = (id) => typeof id === 'string' && (LIVE ? /^(n:|f:|r:|d:|s:|pkg:)./.test(id) : Q.exists(id) || pkgs.has(id));
+const knownRef = (id) => typeof id === 'string' && (LIVE ? /^(n:|f:|r:|d:|s:|g:|pkg:)./.test(id) : Q.exists(id) || pkgs.has(id) || tnodes.has(id));
 
 // ======================= packages =======================
 // A board groups its cards by the package they belong to and draws each group as a box (an ELK compound node).
@@ -1075,6 +1172,7 @@ const pkgMembersOf = (id) => (viewForCards || state.view)?.pkgMembers?.get(id) |
 const pkgName = (id) => pkgs.get(id)?.name || humanize((id.slice(4).split('/').pop() || id.slice(4)) || 'package');
 
 function info(item) {
+  if (TREE) { const ti = treeInfo(item); if (ti) return ti; }
   if (item === 'root') return { type: 'root', name: G.project.name, desc: G.project.summary || '', kind: 'root' };
   if (item === 'q:answer') return { type: 'answer', name: state.answer?.title || 'Answer', desc: state.answer?.question || '', kind: 'answer' };
   const t = item.slice(0, 2);
@@ -1099,6 +1197,7 @@ const nameOf = (item) => info(item.startsWith('x:') ? connEntity(item) : item).n
 // in plain mode a file opens only when it has endpoints to show (its exports are developer detail)
 const visibleKids = (item) => (kids.get(item) || []).filter((k) => technical() || !k.startsWith('s:'));
 const drillable = (item) => {
+  if (TREE) return expandable(item);
   if (!LIVE) return /^(n:|d:|f:)/.test(item) && visibleKids(item).length > 0;
   if (!/^(n:|d:|f:|pkg:)/.test(item)) return false;
   if (liveBoards.has(item)) return visibleKids(item).length > 0;
@@ -1111,6 +1210,7 @@ const iconKey = (i) => i.type === 'node' ? i.kind : i.type === 'symbol' ? i.kind
 
 function statsOf(item) {
   const i = info(item);
+  if (i.t) return { files: +i.t.files || 0, loc: +i.t.loc || 0 };
   if (i.type === 'node') return i.n.stats;
   if (i.type === 'dir') return i.d.live ? { files: i.d.live.count, loc: i.d.live.loc } : { files: i.d.files.length, loc: i.d.files.reduce((s, f) => s + f.loc, 0) };
   if (i.type === 'package') { const m = i.count != null ? pkgMembersOf(item) : null; const fs = m ? m.reduce((a, x) => a + (statsOf(x)?.files || 0), 0) : i.pkg.files || 0; return { files: fs, loc: m ? m.reduce((a, x) => a + (statsOf(x)?.loc || 0), 0) : i.pkg.loc || 0 }; }
@@ -1120,7 +1220,7 @@ function statsOf(item) {
 const nodePaths = (n) => n.paths?.length ? n.paths[0].replace(/\/\*\*$/, '') + (n.paths.length > 1 ? `  +${n.paths.length - 1}` : '') : n.hosts?.[0] || n.packages?.[0] || '';
 
 // ======================= view projection =======================
-const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null };
+const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null, allLines: !!store.get('allLines', false) };
 
 function project(item, ctx) {
   const ch = chain(item);
@@ -1300,7 +1400,7 @@ function setPkgBoxes(on) {
 // Cards carry only what you read at a glance: icon, name, description, one count. Paths, kinds and
 // sizes live in the hover tooltip and the details panel.
 // [width, min height]
-const SIZES = { package: [284, 110], unknown: [272, 100], node: [300, 128], dir: [272, 110], file: [284, 110], module: [284, 110], route: [300, 128], symbol: [260, 100] };
+const SIZES = { group: [284, 110], folder: [272, 110], package: [284, 110], unknown: [272, 100], node: [300, 128], dir: [272, 110], file: [284, 110], module: [284, 110], route: [300, 128], symbol: [260, 100] };
 const NOTE_H = 64;
 const FOOT_H = 30;   // the footer row: size on the left, recent-work pill on the right
 const TITLE2_H = 10; // a title that wraps onto a second line
@@ -1313,6 +1413,7 @@ function cardFoot(item) {
   else if (i.type === 'dir') size = plural(statsOf(item).files, 'file');
   else if (i.type === 'module') size = 'this file';
   else if (i.type === 'file') { const nr = (routesByFile.get(i.f.p) || []).length; size = nr ? plural(nr, 'endpoint') : ''; }
+  else if (i.t) size = i.type === 'group' ? `${i.t.children || 0} inside · ${plural(+i.t.files || 0, 'file')}` : plural(+i.t.files || 0, 'file');
   else if (i.type === 'package') size = i.count ? plural(i.count, 'card') : i.pkg.files ? plural(i.pkg.files, 'file') : 'package';
   const rec = recentOf(item), inside = recentIn.get(item.startsWith('m:') ? 'f:' + item.slice(2) : item);
   const pill = rec ? `<span class="rw">${recentLabel(rec)}</span>` : inside ? `<span class="rw soft">${inside.length} changed</span>` : '';
@@ -1342,6 +1443,9 @@ function cardHTML(item) {
   } else if (i.type === 'dir') {
     head = `<span class="ico">${icon('dir')}</span><div class="title">${h(i.name)}</div>`;
     desc = i.d.live ? dsc(i.desc, 2) : dsc(i.d.files.slice().sort((a, b) => b.loc - a.loc).slice(0, 4).map((f) => f.name).join(', ') + (i.d.files.length > 4 ? ', …' : ''), 2);
+  } else if (i.type === 'group' || i.type === 'folder') {
+    head = `<span class="ico">${icon(i.type)}</span><div class="title">${h(i.name)}</div>`;
+    desc = dsc(i.desc, 2);
   } else if (i.type === 'package') {
     head = `<span class="ico">${icon('package')}</span><div class="title">${h(i.name)}</div>`;
     const m = pkgMembersOf(item);
@@ -1384,7 +1488,7 @@ function cardTip(id) {
   const kind = i.type === 'node' ? i.kind : i.type === 'route' ? 'endpoint' : i.type === 'symbol' ? i.symKind : i.type === 'module' ? 'file' : i.type;
   const where = i.type === 'node' ? (i.n.paths || []).join('\n') : i.type === 'route' ? `${i.f.p}${i.r.h ? ` · ${i.r.h}()` : ''}` : i.path || '';
   const size = !st?.files ? '' : PLAN ? (i.type === 'file' || i.type === 'module' ? 'planned' : plural(st.files, 'planned file')) : i.type === 'file' || i.type === 'module' ? `${fmt(st.loc)} lines` : `${plural(st.files, 'file')} · ${fmt(st.loc)} lines`;
-  const hints = [drillable(id) && state.container !== id ? '<span><span class="kbd">2×click</span> open</span>' : '', '<span><span class="kbd">right-click</span> more</span>'].join('');
+  const hints = [drillable(id) && state.container !== id ? `<span><span class="kbd">2×click</span> ${TREE ? 'zoom in' : 'open'}</span>` : '', TREE && expandable(id) && state.container !== id ? '<span><span class="kbd">space</span> open here</span>' : '', '<span><span class="kbd">right-click</span> more</span>'].join('');
   return `<div class="tt">${h(i.name)}</div><div class="td" style="text-transform:capitalize">${h(kind)}${size ? ` · ${size}` : ''}</div>${where ? `<div class="tp">${h(where)}</div>` : ''}${recentTip(id)}<div class="th">${hints}</div>`;
 }
 /** Hover lines for recent work: what changed on this card and how it serves the request, or what changed inside it. */
@@ -1503,6 +1607,836 @@ function refitGroups(view, res) {
   res.height = Math.max(res.height, ...all.map((c) => c.y + c.height + 40));
 }
 
+// ======================= the grouped view: zoom in, or open in place (docs/rust/VIEW.md) =======================
+// The screen is a zoom target (state.container) and the cards opened in place under it (state.open). An opened
+// card is a box holding its own few children; any of them opens the same way, to any depth. Lines are the links
+// lifted to the deepest cards on screen that hold their two ends.
+//
+// Layout is kept stable by laying out each box on its own: the first time a box's children are seen, ELK lays them
+// out at their closed sizes (the "base" layout, cached per box). Whenever a child is open, it is bigger than its
+// closed card by (dw, dh), and every sibling that sat to its right moves right by dw, every one below it moves down
+// by dh (like inserting a column and a row). That keeps every pair of cards apart (pairs apart in x stay apart in x,
+// in y stay in y), keeps their order, and closing the card gives back the exact base positions.
+function treeInfo(item) {
+  const t = tnodes.get(item);
+  if (!t || !(t.type === 'group' || t.type === 'folder' || t.type === 'package')) return null;
+  const type = t.type;
+  const name = str(t.label) || (type === 'package' ? pkgName(item) : humanize(item.replace(/^[a-z]+:/, '').split(/[|/]/).filter(Boolean).pop() || item));
+  const p = type === 'package' ? (pkgs.get(item) || { name, dir: str(t.path) || item.slice(4), kind: t.kind || 'folder' }) : null;
+  const path = t.path ? String(t.path).replace(/\/+$/, '') + '/' : '';
+  const files = +t.files || 0;
+  const desc = str(t.summary) || (type === 'package' ? `${p.kind && p.kind !== 'folder' ? p.kind + ' package' : 'Package'} · ${plural(files, 'file')}` : `${plural(files, 'file')}${path ? ' in ' + path : ''}`);
+  return { type, name, desc, kind: type, t, path, ...(p ? { pkg: p, count: null } : {}) };
+}
+/** Whether a card has anything inside it to open. */
+function expandable(id) {
+  if (!TREE || typeof id !== 'string') return false;
+  if (!LIVE) return (tkids.get(id) || []).length > 0;
+  const t = tnodes.get(id);
+  return !!t && !!(t.expandable ?? (+t.children > 0));
+}
+
+// ---------- the open cards, kept per zoom target (served: /api/view-state; self-contained: this browser) ----------
+state.open = new Set();
+const openBy = new Map(); // zoom target -> open refs, as last kept
+if (LIVE && G.live?.tree) for (const [r, list] of G.live.tree.states) openBy.set(r, list.map(localId));
+const OPEN_KEY = 'tree-open:' + (G.project.name || 'map');
+async function loadOpen(root, from) {
+  if (!openBy.has(root)) {
+    let list = null;
+    if (!LIVE) { const v = (store.get(OPEN_KEY, {}) || {})[root]; if (Array.isArray(v)) list = v.map(String); }
+    else {
+      try {
+        const r = await WP.api('GET', '/view-state' + (root === 'root' ? '' : '?root=' + encodeURIComponent(serverRef(root))));
+        if (Array.isArray(r?.open)) list = r.open.map((x) => localId(String(x)));
+      } catch (e) { console.warn('wallplan: couldn’t read the open cards', e?.message || e); }
+    }
+    if (list) openBy.set(root, list);
+  }
+  const kept = openBy.get(root) || [];
+  if (kept.length || !from || from === root) return kept.slice();
+  // nothing kept for this zoom target: carry over what was open under it on the view we came from
+  return [...state.open].filter((x) => x !== root && chain(x).includes(root));
+}
+let openSaveTimer = null, openSavePending = null;
+function saveOpen() {
+  const root = state.container;
+  if (root === 'q:answer') return;
+  const list = [...state.open];
+  openBy.set(root, list);
+  if (!LIVE) { const all = store.get(OPEN_KEY, {}) || {}; all[root] = list; store.set(OPEN_KEY, all); return; }
+  openSavePending = { root: root === 'root' ? null : serverRef(root), open: list.map(serverRef) };
+  clearTimeout(openSaveTimer);
+  openSaveTimer = setTimeout(() => flushOpen(false), 150);
+}
+function flushOpen(leaving) {
+  clearTimeout(openSaveTimer);
+  const body = openSavePending; openSavePending = null;
+  if (!body) return Promise.resolve();
+  if (leaving) { try { fetch(WP.base + '/view-state', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch {} return Promise.resolve(); }
+  return WP.api('POST', '/view-state', body).catch((e) => console.warn('wallplan: couldn’t keep the open cards', e?.message || e));
+}
+if (LIVE && TREE) addEventListener('pagehide', () => flushOpen(true));
+
+// ---------- what's on screen ----------
+let warnedCap = false;
+/** At most maxPerLevel cards in a box: the map promises it, and the page holds to it whatever it's given. */
+function capKids(list, c) {
+  if (list.length <= MAX_PER) return list;
+  if (!warnedCap) { warnedCap = true; console.warn(`wallplan: ${c} holds ${list.length} things, more than ${MAX_PER}; showing the first ${MAX_PER}`); }
+  return list.slice(0, MAX_PER);
+}
+function treeViewOf(root, items) {
+  const parentIn = new Map(), depth = new Map(), boxes = new Set();
+  for (const it of items) { parentIn.set(it.id, it.parent); depth.set(it.id, it.depth); }
+  for (const it of items) if (it.parent !== root) boxes.add(it.parent);
+  /** Whether a holds b (both on screen). */
+  const contains = (a, b) => { for (let y = parentIn.get(b), n = 0; y != null && y !== root && n < 200; y = parentIn.get(y), n++) if (y === a) return true; return false; };
+  return { tree: true, container: root, items, visible: items.map((x) => x.id), parentIn, depth, boxes, contains, edges: [], allEdges: [], kindTotals: {}, connectors: [], groups: [], pkgMembers: new Map(), hidden: 0 };
+}
+/** Self-contained: the cards on screen from G.tree, and G.links lifted onto them. */
+function localTreeView(root, open) {
+  const items = [];
+  const walk = (c, depth) => {
+    for (const k of capKids(tkids.get(c) || [], c)) {
+      items.push({ id: k, parent: c, depth });
+      if (open.has(k) && (tkids.get(k) || []).length) walk(k, depth + 1);
+    }
+  };
+  walk(root, 0);
+  const view = treeViewOf(root, items);
+  const vis = view.parentIn, memo = new Map();
+  const up = (x) => {
+    let r = memo.get(x);
+    if (r !== undefined) return r;
+    r = null;
+    for (const y of chain(x)) { if (vis.has(y)) { r = y; break; } if (y === root) break; }
+    memo.set(x, r);
+    return r;
+  };
+  const agg = new Map();
+  const add = (a, b, l, w) => {
+    if (!a || !b || a === b || view.contains(a, b) || view.contains(b, a)) return;
+    const key = a + '>' + b + '>' + l.k;
+    let e = agg.get(key);
+    if (!e) { e = { id: key, a, b, k: l.k, w: 0, n: 0, links: [] }; agg.set(key, e); }
+    e.w += w; e.n += 1; if (e.links.length < 400) e.links.push(l);
+  };
+  for (const l of G.links) {
+    const a = up(l.a);
+    if (!a) continue;
+    if (l.calls?.length) {
+      // an HTTP link lands on the endpoints it calls, where they're on screen
+      const by = new Map();
+      for (const [ri] of l.calls) { const b = (ri != null && up('r:' + ri)) || up(l.b); if (b) by.set(b, (by.get(b) || 0) + 1); }
+      for (const [b, w] of by) add(a, b, l, w);
+    } else add(a, up(l.b), l, +l.w || 1);
+  }
+  view.allEdges = [...agg.values()];
+  for (const e of view.allEdges) view.kindTotals[e.k] = (view.kindTotals[e.k] || 0) + e.n;
+  view.edges = view.allEdges.filter((e) => state.kinds[e.k] !== false);
+  return view;
+}
+/** A card the server sent with a view, folded into the model. Returns its id on this page. */
+function absorbTreeCard(c, parent) {
+  if (!c || c.ref == null) return null;
+  const ref = String(c.ref), type = String(c.type || refType(ref));
+  const rec = { ref, parent, type, label: str(c.label ?? c.name), summary: str(c.summary ?? c.description), files: c.files, loc: c.loc, children: c.children, kind: c.kind,
+    path: c.path, expandable: c.expandable ?? (+c.children > 0), isOpen: !!c.isOpen, pos: c.pos && Number.isFinite(+c.pos.x) && Number.isFinite(+c.pos.y) ? { x: +c.pos.x, y: +c.pos.y } : null };
+  if (type === 'group' || type === 'folder' || type === 'root') {
+    tnodes.set(ref, rec);
+    liveMeta.set(ref, { edited: c.edited || null, comments: +(c.comments ?? 0) || 0, drill: c.children ?? null, ref });
+    liveNames.set(ref, { name: rec.label, desc: rec.summary, type, kind: c.kind });
+    return ref;
+  }
+  const id = absorbCard(type === 'external' ? { ...c, type: 'node', kind: c.kind || 'external' } : c, parent);
+  if (!id || id === 'root') return null;
+  tnodes.set(id, { ...rec, ref: id });
+  return id;
+}
+/** Breadcrumbs from the server: where a zoom target (or anything asked about) sits in the tree. */
+function absorbCrumbs(crumbs) {
+  let prev = 'root';
+  for (const c of crumbs || []) {
+    if (!c || c.ref == null || c.ref === 'root') { prev = 'root'; continue; }
+    const id = localId(String(c.ref));
+    if (!tnodes.has(id) && (c.type === 'group' || c.type === 'folder' || id.startsWith('g:'))) tnodes.set(id, { ref: id, parent: prev, type: c.type === 'folder' ? 'folder' : 'group', label: str(c.label), expandable: true });
+    if (!liveNames.get(id)?.name) liveNames.set(id, { name: str(c.label), desc: '', type: c.type || refType(id), kind: c.kind });
+    parentOf.set(id, prev); treeKnown.add(id);
+    prev = id;
+  }
+  chainCache.clear();
+}
+/** Served: POST /api/view for the zoom target and the open cards. */
+async function liveTreeView(root, open) {
+  const r = await WP.api('POST', '/view', { root: root === 'root' ? null : serverRef(root), open: [...open].filter((x) => x !== root).map(serverRef) });
+  if (r?.root) absorbTreeCard(r.root, 'root');
+  absorbCrumbs(r?.crumbs);
+  const raw = [];
+  for (const c of r?.items || []) {
+    const parent = c.parent == null ? root : localId(String(c.parent));
+    const id = absorbTreeCard(c, parent);
+    if (id) raw.push({ id, parent });
+  }
+  // parents before children, at most maxPerLevel in each box, nothing whose box isn't on screen
+  const items = [], placed = new Map([[root, -1]]), count = new Map();
+  let left = raw;
+  for (let pass = 0; left.length && pass < 64; pass++) {
+    const next = [];
+    for (const it of left) {
+      if (!placed.has(it.parent)) { next.push(it); continue; }
+      const n = (count.get(it.parent) || 0) + 1; count.set(it.parent, n);
+      if (n > MAX_PER) { if (!warnedCap) { warnedCap = true; console.warn(`wallplan: ${it.parent} holds more than ${MAX_PER} things; showing the first ${MAX_PER}`); } continue; }
+      const depth = placed.get(it.parent) + 1;
+      placed.set(it.id, depth);
+      parentOf.set(it.id, it.parent); treeKnown.add(it.id);
+      items.push({ id: it.id, parent: it.parent, depth });
+    }
+    if (next.length === left.length) break;
+    left = next;
+  }
+  // in tree order: each box's children right after it, as the server listed them
+  const by = new Map();
+  for (const it of items) { if (!by.has(it.parent)) by.set(it.parent, []); by.get(it.parent).push(it); }
+  const ordered = [];
+  const walk = (c) => { for (const it of by.get(c) || []) { ordered.push(it); walk(it.id); } };
+  walk(root);
+  chainCache.clear();
+  const view = treeViewOf(root, ordered);
+  const agg = new Map();
+  for (const l of r?.links || []) {
+    const a = localId(String(l.a)), b = localId(String(l.b)), k = str(l.k || l.kind || 'import');
+    if (a === b || !view.parentIn.has(a) || !view.parentIn.has(b)) continue;
+    const key = a + '>' + b + '>' + k, o = agg.get(key);
+    if (o) { o.w += +l.w || 1; o.n += +l.n || 1; } else agg.set(key, { id: key, a, b, k, w: +l.w || 1, n: +l.n || 1, links: [] });
+  }
+  view.allEdges = [...agg.values()];
+  for (const e of view.allEdges) view.kindTotals[e.k] = (view.kindTotals[e.k] || 0) + e.n;
+  view.edges = view.allEdges.filter((e) => state.kinds[e.k] !== false);
+  view.crumbs = r?.crumbs || [];
+  return view;
+}
+
+// ---------- layout ----------
+const TB = { PAD: 22, HEAD: 58, M: 40 };
+const baseCache = new Map(); // box (or zoom target) -> { sig, pos: Map(id -> { x, y, w, h }) }: its children at their closed sizes
+const userPos = new Map();   // `${box}\n${id}` -> { x, y }: where someone dragged a card (served)
+function closedSize(id) {
+  const i = info(id);
+  const [w, hh] = SIZES[i.type] || SIZES.file;
+  const name = i.type === 'route' ? i.r.name : i.type === 'symbol' ? i.s[0] : i.name;
+  const room = w - 36 - (i.type === 'route' ? 0 : 40) - 32; // padding, the icon, the open toggle
+  // the footer is always reserved, so a new comment badge doesn't move anything
+  return { w, h: hh + FOOT_H + (textW(name, 15, 600) > room ? TITLE2_H : 0) };
+}
+function boxNote(id) {
+  const i = info(id), n = state.view?.items ? state.view.items.filter((x) => x.parent === id).length : 0;
+  const kind = i.type === 'node' ? i.kind : i.type === 'route' ? 'endpoint' : i.type;
+  const files = statsOf(id)?.files;
+  return `${kind} · ${n} inside${files > 1 && i.type !== 'file' ? ` · ${plural(files, 'file')}` : ''}`;
+}
+function boxSize(id, content, n) {
+  const i = info(id), cs = closedSize(id);
+  const head = Math.min(560, textW(i.name, 14, 600) + textW(`${i.type} · ${n} inside · 0000 files`, 13) + 150);
+  return { w: Math.max(cs.w, content.w + 2 * TB.PAD, head), h: Math.max(cs.h, TB.HEAD + content.h + TB.PAD) };
+}
+/** Grows the base layout: each open child pushes what's to its right right, and what's below it down. */
+function grow(base, size) {
+  const out = new Map(), list = [...base];
+  for (const [j, b] of list) {
+    let dx = 0, dy = 0;
+    for (const [i, a] of list) {
+      if (i === j) continue;
+      const s = size.get(i) || a;
+      const dw = Math.max(0, s.w - a.w), dh = Math.max(0, s.h - a.h);
+      if (dw && b.x >= a.x + a.w - 0.5) dx += dw;
+      if (dh && b.y >= a.y + a.h - 0.5) dy += dh;
+    }
+    const s = size.get(j) || b;
+    out.set(j, { x: b.x + dx, y: b.y + dy, w: s.w, h: s.h });
+  }
+  return out;
+}
+/** A box's children laid out at their closed sizes, once (ELK layered; only the lines among them count). */
+async function baseFor(c, ids, view) {
+  const sig = ids.join('\n');
+  const hit = baseCache.get(c);
+  if (hit && hit.sig === sig) return hit.pos;
+  const at = new Map();
+  const lift = (x) => {
+    if (at.has(x)) return at.get(x);
+    let y = x, r = null;
+    for (let n = 0; y != null && n < 200; n++) { const p = view.parentIn.get(y); if (p === c) { r = y; break; } y = p; }
+    at.set(x, r);
+    return r;
+  };
+  const seen = new Set(), edges = [];
+  for (const e of view.allEdges) {
+    const a = lift(e.a), b = lift(e.b);
+    if (!a || !b || a === b || seen.has(a + '>' + b)) continue;
+    seen.add(a + '>' + b);
+    edges.push({ id: 'e' + edges.length, sources: [a], targets: [b] });
+  }
+  const sizes = new Map(ids.map((id) => [id, closedSize(id)]));
+  const graph = (o) => ({ id: 'box', children: ids.map((id) => ({ id, width: sizes.get(id).w, height: sizes.get(id).h })), edges, layoutOptions: { 'elk.padding': '[top=0,left=0,bottom=0,right=0]', ...o } });
+  // what uses what reads left to right; a long chain wraps onto more rows instead of running off the screen
+  let res = await elk.layout(graph({
+    'elk.algorithm': 'layered', 'elk.direction': 'RIGHT', 'elk.edgeRouting': 'POLYLINE',
+    'elk.layered.spacing.nodeNodeBetweenLayers': '96', 'elk.spacing.nodeNode': '36',
+    'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES', 'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+    'elk.layered.wrapping.strategy': 'MULTI_EDGE', 'elk.layered.thoroughness': '7',
+    'elk.separateConnectedComponents': 'true', 'elk.spacing.componentComponent': '44', 'elk.aspectRatio': '1.6',
+  }));
+  // still a strip (a long row or a tall column): pack the few cards into rows instead, in their order
+  if (ids.length > 3 && (res.width > 2.6 * res.height || res.height > 2.2 * res.width)) {
+    res = await elk.layout(graph({ 'elk.algorithm': 'rectpacking', 'elk.aspectRatio': '1.6', 'elk.spacing.nodeNode': '40' }));
+  }
+  let x0 = Infinity, y0 = Infinity;
+  for (const n of res.children || []) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); }
+  const pos = new Map();
+  for (const n of res.children || []) pos.set(n.id, { x: Math.round(n.x - x0), y: Math.round(n.y - y0), w: sizes.get(n.id).w, h: sizes.get(n.id).h });
+  for (const id of ids) {
+    const p = userPos.get(c + '\n' + id) || (LIVE ? tnodes.get(id)?.pos : null);
+    if (p && pos.has(id)) Object.assign(pos.get(id), { x: p.x, y: p.y });
+  }
+  baseCache.set(c, { sig, pos });
+  return pos;
+}
+/** The whole screen: boxes inside out (each from its base layout, grown by its open children), then in map space. */
+async function treeLayout(view) {
+  const kidsIn = new Map();
+  for (const it of view.items) { if (!kidsIn.has(it.parent)) kidsIn.set(it.parent, []); kidsIn.get(it.parent).push(it.id); }
+  const rel = new Map(), content = new Map();
+  const place = async (c) => {
+    const ids = kidsIn.get(c) || [];
+    const size = new Map();
+    for (const k of ids) {
+      if (kidsIn.has(k)) { await place(k); size.set(k, boxSize(k, content.get(k), kidsIn.get(k).length)); }
+      else size.set(k, closedSize(k));
+    }
+    const pos = ids.length ? grow(await baseFor(c, ids, view), size) : new Map();
+    let w = 0, hh = 0;
+    for (const [id, p] of pos) { rel.set(id, p); w = Math.max(w, p.x + p.w); hh = Math.max(hh, p.y + p.h); }
+    content.set(c, { w, h: hh });
+  };
+  await place(view.container);
+  const out = { tree: true, children: [], groups: [], edges: [], width: 0, height: 0 };
+  const abs = (c, ox, oy, depth) => {
+    for (const k of kidsIn.get(c) || []) {
+      const r = rel.get(k);
+      if (!r) continue;
+      const box = kidsIn.has(k);
+      const a = { id: k, x: ox + r.x, y: oy + r.y, width: r.w, height: r.h, box, depth, parent: c };
+      out.children.push(a);
+      if (box) abs(k, a.x + TB.PAD, a.y + TB.HEAD, depth + 1);
+    }
+  };
+  abs(view.container, TB.M, TB.M, 0);
+  const root = content.get(view.container) || { w: 0, h: 0 };
+  out.width = root.w + 2 * TB.M; out.height = root.h + 2 * TB.M;
+  return out;
+}
+
+// ---------- drawing, animated from where things were to where they go ----------
+const TD = { gBoxes: null, gEdges: null, gNodes: null, gPorts: null, gFx: null, root: null, cards: new Map(), boxes: new Map(), edges: new Map(), rects: new Map(), raf: 0 };
+const ANIM_MS = 340;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function treeLayers(rootId) {
+  if (TD.gBoxes && TD.gBoxes.parentNode === vp && TD.root === rootId) return false;
+  cancelAnimationFrame(TD.raf);
+  vp.innerHTML = '';
+  // lines under the boxes (whose background is all but clear), so a box's header buttons stay on top of them
+  TD.gEdges = el('g', { class: 'edges' }, vp); TD.gBoxes = el('g', { class: 'tboxes' }, vp); TD.gFx = el('g', {}, vp);
+  TD.gNodes = el('g', {}, vp); TD.gPorts = el('g', { class: 'edges' }, vp);
+  TD.cards.clear(); TD.boxes.clear(); TD.edges.clear(); TD.rects.clear(); TD.root = rootId;
+  return true;
+}
+function leave(g) { g.classList.add('leaving'); setTimeout(() => g.remove(), 190); }
+function bindTreeItem(g, id) {
+  g.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (ev.target.closest?.('[data-xp]')) { if (ev.detail <= 1) toggleOpen(id); return; }
+    if (ev.target.closest?.('[data-zoom]')) { open(id); return; }
+    select(id);
+  });
+  g.addEventListener('dblclick', (ev) => { ev.stopPropagation(); if (ev.button !== 0 || ev.target.closest?.('[data-xp],[data-zoom]')) return; hideTip(); open(id); });
+  g.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); hideTip(); openMenu(ev, itemMenu(id)); });
+  g.addEventListener('mouseenter', (ev) => { tipSoon(ev, () => cardTip(id)); hoverLines(id); });
+  g.addEventListener('mousemove', moveTip);
+  g.addEventListener('mouseleave', (ev) => { hideTip(); if (!g.contains(ev.relatedTarget)) hoverLines(state.view?.parentIn.get(id) ?? null); });
+  g.addEventListener('pointerdown', (ev) => { if (ev.target.closest?.('[data-xp],[data-zoom]')) { ev.stopPropagation(); return; } if (LIVE && g.classList.contains('node')) startTreeDrag(ev, id, g); });
+}
+/** Is `id` this card or inside its box (on the board as it is now)? */
+function within(id, anc) {
+  const pv = state.view?.parentIn;
+  for (let x = id, n = 0; x != null && n < 64; x = pv?.get(x), n++) if (x === anc) return true;
+  return false;
+}
+/** The card under the pointer: its lines (and, for an open box, the lines of everything in it) come forward, the rest fade. */
+function hoverLines(id) {
+  if (treeDragState) return;
+  const box = id != null && TD.boxes.has(id);
+  const on = id != null && id !== state.container && (TD.cards.has(id) || box);
+  svg.classList.toggle('hov', on);
+  for (const x of TD.edges.values()) {
+    const v = on && (box ? within(x.e.a, id) !== within(x.e.b, id) : x.e.a === id || x.e.b === id);
+    x.g.classList.toggle('hv', v); x.pg.classList.toggle('hv', v);
+  }
+}
+function treeCard(c, delay) {
+  let x = TD.cards.get(c.id);
+  const html = `<div class="fo-pad">${cardHTML(c.id)}</div>`;
+  if (!x) {
+    const g = el('g', { class: 'node' }, TD.gNodes);
+    const fo = el('foreignObject', { x: -GUTTER, y: -GUTTER }, g);
+    x = { g, fo, html: '', w: 0, h: 0 };
+    TD.cards.set(c.id, x);
+    bindTreeItem(g, c.id);
+  }
+  if (x.html !== html) {
+    const again = !!x.html;
+    x.html = html; x.fo.innerHTML = html;
+    const card = x.fo.querySelector('.card');
+    if (card) {
+      if (again) card.classList.add('still'); else card.style.setProperty('--d', `${delay}ms`);
+      if (expandable(c.id) && c.id !== state.container) {
+        card.classList.add('has-xp');
+        card.insertAdjacentHTML('beforeend', `<button type="button" class="xp" data-xp title="Open here, in place (Space)" aria-label="Open ${h(info(c.id).name)} in place">${icon('plus')}</button>`);
+      }
+    }
+  }
+  if (x.w !== c.width || x.h !== c.height) { x.w = c.width; x.h = c.height; x.fo.setAttribute('width', c.width + GUTTER * 2); x.fo.setAttribute('height', c.height + GUTTER * 2); }
+  return x;
+}
+function treeBox(c) {
+  let x = TD.boxes.get(c.id);
+  const i = info(c.id);
+  const html = `<div class="tboxin"><div class="tbh" title="Click for details · double-click to zoom in"><span class="ico" style="--c:${colorOf(i)}">${icon(iconKey(i))}</span><b>${h(i.name)}</b><span class="pk">${h(boxNote(c.id))}</span>`
+    + `<button type="button" class="xp" data-zoom title="Zoom into this (Enter)" aria-label="Zoom into ${h(i.name)}">${icon('zoomin')}</button>`
+    + `<button type="button" class="xp" data-xp title="Close (Space)" aria-label="Close ${h(i.name)}">${icon('minus')}</button></div></div>`;
+  if (!x) {
+    const g = el('g', { class: 'tbox' }, TD.gBoxes);
+    const fo = el('foreignObject', { x: 0, y: 0 }, g);
+    x = { g, fo, html: '' };
+    TD.boxes.set(c.id, x);
+    bindTreeItem(g, c.id);
+  }
+  const cls = `tbox d${Math.min(c.depth, 3)} ${i.type}`;
+  for (const k of [...x.g.classList]) if (/^(d\d|group|folder|package|node|file|route)$/.test(k)) x.g.classList.remove(k);
+  for (const k of cls.split(' ')) x.g.classList.add(k);
+  if (x.html !== html) { if (x.html) x.g.classList.add('still'); x.html = html; x.fo.innerHTML = html; }
+  return x;
+}
+function setRect(id, r) {
+  const t = `translate(${r.x.toFixed(1)},${r.y.toFixed(1)})`;
+  const card = TD.cards.get(id);
+  if (card) card.g.setAttribute('transform', t);
+  const box = TD.boxes.get(id);
+  if (box) { box.g.setAttribute('transform', t); box.fo.setAttribute('width', Math.max(1, r.width).toFixed(1)); box.fo.setAttribute('height', Math.max(1, r.height).toFixed(1)); }
+}
+/** One line per pair of cards on screen: both directions and every kind of connection drawn together (the busiest
+ *  kind gives it its colour and its direction); the tooltip and the panel still tell them apart. */
+function mergedEdges(view, to) {
+  const by = new Map();
+  for (const e of view.edges) {
+    if (!to.has(e.a) || !to.has(e.b)) continue;
+    const key = e.a < e.b ? e.a + '\n' + e.b : e.b + '\n' + e.a;
+    let m = by.get(key);
+    if (!m) { m = { id: key, a: e.a, b: e.b, k: e.k, w: 0, n: 0, links: [], parts: [], top: 0 }; by.set(key, m); }
+    m.w += e.w; m.n += e.n ?? 1; m.parts.push(e);
+    for (const l of e.links) if (m.links.length < 400) m.links.push(l);
+    if (e.w > m.top) { m.top = e.w; m.k = e.k; m.a = e.a; m.b = e.b; }
+  }
+  return [...by.values()];
+}
+const LINES = { crowd: 25, keep: 15, bundle: true }; // more lines than `crowd` on screen: draw the `keep` strongest, the rest on hover
+function treeEdges(view, to) {
+  const keep = new Set();
+  state.edgeEls = new Map();
+  const list = mergedEdges(view, to).sort((a, b) => b.w - a.w || b.n - a.n || (a.id < b.id ? -1 : 1));
+  const maxW = Math.max(1, ...list.map((e) => e.w));
+  const crowded = list.length > LINES.crowd;
+  const hidden = crowded ? list.length - LINES.keep : 0;
+  state.lineStats = { total: list.length, shown: list.length - hidden, hidden };
+  svg.classList.toggle('all-lines', !!state.allLines);
+  const note = $('#morelines');
+  note.hidden = !hidden;
+  if (hidden) {
+    note.querySelector('span').textContent = state.allLines ? `All ${list.length} connections` : `${plural(hidden, 'more connection')}`;
+    requestAnimationFrame(() => { const c = $('#context'); note.style.top = `${c.offsetTop + c.offsetHeight + 4}px`; });
+    const b = note.querySelector('button');
+    b.textContent = state.allLines ? 'Strongest only' : 'Show all';
+    b.onclick = () => { state.allLines = !state.allLines; store.set('allLines', state.allLines); treeEdges(state.view, new Map(state.layout.children.map((c) => [c.id, c]))); paintEdges(TD.rects); applySelection(); };
+  }
+  list.forEach((e, rank) => {
+    keep.add(e.id);
+    let x = TD.edges.get(e.id);
+    const width = (1.4 + Math.min(5, Math.log2(e.w + 1)) * 0.75).toFixed(2);
+    if (!x) {
+      const g = el('g', { class: `edge fresh k-${e.k}`, style: `color:var(--k-${e.k})` }, TD.gEdges);
+      const paths = [el('path', { class: 'trace' }, g), el('path', { class: 'flow' }, g), el('path', { class: 'hit' }, g)];
+      const label = el('text', { class: 'ecount', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g);
+      const pg = el('g', { class: `edge k-${e.k}`, style: `color:var(--k-${e.k})` }, TD.gPorts);
+      const ports = [el('circle', { class: 'port', r: 3.4 }, pg), el('circle', { class: 'port', r: 3.4 }, pg)];
+      x = { g, pg, paths, label, ports, d: '', e };
+      g.addEventListener('mouseenter', (ev) => showTip(ev, treeEdgeTip(x.e)));
+      g.addEventListener('mousemove', moveTip);
+      g.addEventListener('mouseleave', hideTip);
+      g.addEventListener('click', (ev) => { ev.stopPropagation(); select({ edge: x.e.id }); });
+      g.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); hideTip(); openMenu(ev, edgeMenu(x.e)); });
+      TD.edges.set(e.id, x);
+    } else x.g.classList.remove('fresh');
+    x.e = e;
+    x.paths[0].setAttribute('stroke-width', width);
+    // the strongest connections read first; a single import between two busy boxes stays faint
+    x.g.classList.add('tw');
+    const minor = crowded && rank >= LINES.keep;
+    x.g.classList.toggle('minor', minor); x.pg.classList.toggle('minor', minor);
+    const lo = crowded ? 0.12 : 0.16, span = crowded ? 0.36 : 0.5;
+    x.g.style.setProperty('--eo', (lo + span * Math.log(e.w + 1) / Math.log(maxW + 1)).toFixed(2));
+    x.label.textContent = String(e.n ?? e.w);
+    state.edgeEls.set(e.id, x);
+  });
+  for (const [id, x] of [...TD.edges]) if (!keep.has(id)) { x.g.remove(); x.pg.remove(); TD.edges.delete(id); }
+}
+const SIDE = { r: [1, 0], l: [-1, 0], b: [0, 1], t: [0, -1] };
+const sidesOf = (A, B) => (A.x + A.width <= B.x ? ['r', 'l'] : B.x + B.width <= A.x ? ['l', 'r'] : A.y + A.height <= B.y ? ['b', 't'] : ['t', 'b']);
+const sideToward = (R, P) => (P.x >= R.x + R.width ? 'r' : P.x <= R.x ? 'l' : P.y >= R.y + R.height ? 'b' : 't');
+/** Spreads the ends that leave one side of a card (or box) along it, in the order of what they reach. */
+function spreadEnds(ends) {
+  for (const [key, list] of ends) {
+    const side = key.slice(key.lastIndexOf('|') + 1), R = list[0].R;
+    const vert = side === 'l' || side === 'r';
+    list.sort((u, v) => (vert ? u.o.y + u.o.height / 2 - (v.o.y + v.o.height / 2) : u.o.x + u.o.width / 2 - (v.o.x + v.o.width / 2)));
+    list.forEach((it, k) => {
+      const f = (k + 1) / (list.length + 1), span = vert ? Math.min(R.height, 160) : Math.min(R.width, 220);
+      const off = (f - 0.5) * span * 0.8;
+      it.set(side === 'r' ? { x: R.x + R.width, y: R.y + R.height / 2 + off } : side === 'l' ? { x: R.x, y: R.y + R.height / 2 + off }
+        : side === 'b' ? { x: R.x + R.width / 2 + off, y: R.y + R.height } : { x: R.x + R.width / 2 + off, y: R.y });
+    });
+  }
+}
+const f1 = (n) => n.toFixed(1);
+/** A soft curve from s (leaving along da) to t (arriving along db), as path commands after an M. */
+function curve(s, da, t, db) {
+  const k = clamp(Math.hypot(t.x - s.x, t.y - s.y) * 0.42, 18, 180);
+  const c1 = { x: s.x + da[0] * k, y: s.y + da[1] * k }, c2 = { x: t.x + db[0] * k, y: t.y + db[1] * k };
+  return { d: ` C${f1(c1.x)},${f1(c1.y)} ${f1(c2.x)},${f1(c2.y)} ${f1(t.x)},${f1(t.y)}`, c1, c2 };
+}
+/** Lines between card sides. A line that leaves an open box goes out through one gate on the box's edge, shared by every
+ *  line from that box to the same place, so many lines out of a box read as one trunk (they split up again inside). */
+function paintEdges(rects) {
+  const pv = state.view?.parentIn;
+  const up = (id) => { const out = [id]; for (let p = pv?.get(id), n = 0; p != null && rects.has(p) && n < 64; p = pv.get(p), n++) out.push(p); return out; };
+  const trunks = new Map(), ends = new Map(), inner = new Map(), plan = [];
+  const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+  for (const x of TD.edges.values()) {
+    const A = rects.get(x.e.a), B = rects.get(x.e.b);
+    if (!A || !B) continue;
+    // the outermost box around each end that doesn't hold the other end: where the line has to cross
+    const ca = up(x.e.a), cb = up(x.e.b), inB = new Set(cb);
+    let ia = ca.findIndex((y) => inB.has(y)); if (ia < 0) ia = ca.length;
+    const lca = ca[ia], ib = lca == null ? cb.length : cb.indexOf(lca);
+    const ea = LINES.bundle ? ca[ia - 1] ?? x.e.a : x.e.a, eb = LINES.bundle ? cb[ib - 1] ?? x.e.b : x.e.b;
+    const key = ea + '\n' + eb;
+    let tr = trunks.get(key);
+    if (!tr) {
+      const EA = rects.get(ea), EB = rects.get(eb), [sa, sb] = sidesOf(EA, EB);
+      tr = { EA, EB, sa, sb, P: null, Q: null };
+      trunks.set(key, tr);
+      push(ends, ea + '|' + sa, { R: EA, o: EB, set: (pt) => { tr.P = pt; } });
+      push(ends, eb + '|' + sb, { R: EB, o: EA, set: (pt) => { tr.Q = pt; } });
+    }
+    plan.push({ x, A, B, tr, ia: ea !== x.e.a, ib: eb !== x.e.b, s: null, t: null, das: null, dbs: null });
+  }
+  spreadEnds(ends);
+  // inside a box: from the card to the gate
+  for (const p of plan) {
+    if (p.ia) { const sd = sideToward(p.A, p.tr.P); p.das = sd; push(inner, p.x.e.a + '|' + sd, { R: p.A, o: { x: p.tr.P.x, y: p.tr.P.y, width: 0, height: 0 }, set: (pt) => { p.s = pt; } }); }
+    if (p.ib) { const sd = sideToward(p.B, p.tr.Q); p.dbs = sd; push(inner, p.x.e.b + '|' + sd, { R: p.B, o: { x: p.tr.Q.x, y: p.tr.Q.y, width: 0, height: 0 }, set: (pt) => { p.t = pt; } }); }
+  }
+  spreadEnds(inner);
+  for (const p of plan) {
+    const { tr, x } = p, P = tr.P, Q = tr.Q, s = p.s || P, t = p.t || Q;
+    const out = SIDE[tr.sa], into = SIDE[tr.sb];
+    let d = `M${f1(s.x)},${f1(s.y)}`;
+    if (p.ia) d += curve(s, SIDE[p.das], P, [-out[0], -out[1]]).d;
+    const mid = curve(P, out, Q, into);
+    d += mid.d;
+    if (p.ib) d += curve(Q, [-into[0], -into[1]], t, SIDE[p.dbs]).d;
+    x.d = d;
+    for (const path of x.paths) path.setAttribute('d', d);
+    x.ports[0].setAttribute('cx', f1(s.x)); x.ports[0].setAttribute('cy', f1(s.y));
+    x.ports[1].setAttribute('cx', f1(t.x)); x.ports[1].setAttribute('cy', f1(t.y));
+    x.label.setAttribute('x', f1((P.x + 3 * mid.c1.x + 3 * mid.c2.x + Q.x) / 8)); x.label.setAttribute('y', f1((P.y + 3 * mid.c1.y + 3 * mid.c2.y + Q.y) / 8 - 9));
+  }
+}
+/** Draws a laid-out view; returns a promise that settles when the move is over. Things already on screen move from
+ *  where they are (even mid-move) to where they go; a card that opens grows into its box; new cards ride along with
+ *  the box they're in and fade in. */
+function treeDraw(view, res, opts = {}) {
+  const fresh = treeLayers(view.container);
+  cancelAnimationFrame(TD.raf);
+  vp.querySelectorAll('.flowfx').forEach((x) => x.remove());
+  state.fxLayer = TD.gFx;
+  state.bounds = { x: 0, y: 0, w: res.width, h: res.height };
+  const to = new Map(res.children.map((c) => [c.id, c]));
+  const from = new Map(TD.rects);
+  for (const [id, x] of [...TD.cards]) if (!to.has(id) || to.get(id).box) { leave(x.g); TD.cards.delete(id); }
+  for (const [id, x] of [...TD.boxes]) if (!to.has(id) || !to.get(id).box) { leave(x.g); TD.boxes.delete(id); }
+  const order = fresh ? new Map(res.children.slice().sort((a, b) => a.x - b.x || a.y - b.y).map((c, i) => [c.id, Math.min(i * 18, 360)])) : null;
+  let born = 0;
+  for (const c of res.children) { if (!TD.cards.has(c.id) && !TD.boxes.has(c.id)) born++; if (c.box) treeBox(c); else treeCard(c, order ? order.get(c.id) : 0); }
+  res.children.filter((c) => c.box).sort((a, b) => a.depth - b.depth).forEach((c) => TD.gBoxes.appendChild(TD.boxes.get(c.id).g));
+  treeEdges(view, to);
+  state.chipEls = new Map([...TD.cards, ...TD.boxes].map(([id, x]) => [id, x.g]));
+  const animate = !fresh && !opts.instant && !reduceMotion.matches && from.size > 0;
+  return new Promise((ok) => {
+    const t0 = performance.now();
+    const step = (now) => {
+      const p = animate ? clamp((now - t0) / ANIM_MS, 0, 1) : 1;
+      const e = 1 - Math.pow(1 - p, 3);
+      const cur = new Map();
+      for (const c of res.children) {
+        const f = from.get(c.id);
+        let r;
+        if (f && p < 1) r = { x: f.x + (c.x - f.x) * e, y: f.y + (c.y - f.y) * e, width: f.width + (c.width - f.width) * e, height: f.height + (c.height - f.height) * e };
+        else if (!f && p < 1 && cur.has(c.parent)) { const pr = cur.get(c.parent), pf = to.get(c.parent); r = { x: pr.x + (c.x - pf.x), y: pr.y + (c.y - pf.y), width: c.width, height: c.height }; }
+        else r = { x: c.x, y: c.y, width: c.width, height: c.height };
+        cur.set(c.id, r);
+        setRect(c.id, r);
+      }
+      TD.rects = cur;
+      paintEdges(cur);
+      if (p < 1) TD.raf = requestAnimationFrame(step);
+      else if (order && !reduceMotion.matches) setTimeout(ok, Math.max(0, ...order.values()) + 560); // cards rising in (cardIn)
+      else if (born && !reduceMotion.matches && now - t0 < 560) setTimeout(ok, 560 - (now - t0));
+      else ok();
+    };
+    step(t0);
+  });
+}
+function treeEdgeTip(e) {
+  const files = e.links.filter((l) => l.a.startsWith('f:') && l.b.startsWith('f:')).slice(0, 4).map((l) => `${l.a.slice(2).split('/').pop()} → ${l.b.slice(2).split('/').pop()}`);
+  const parts = (e.parts || [e]).map((p) => `${p.a === e.a ? '→' : '←'} ${KIND_LABEL[p.k]} · ${plural(p.n ?? p.links.length, 'link')}`);
+  return `<div class="tt">${h(nameOf(e.a))} ↔ ${h(nameOf(e.b))}</div><div class="td">${plural(e.n ?? e.links.length, 'link')}${e.w !== e.n ? ` · weight ${e.w}` : ''}</div><div class="td">${parts.map(h).join('<br>')}</div>${files.length ? `<div class="tp">${h(files.join('\n'))}${e.n > files.length ? `\n+${e.n - files.length} more` : ''}</div>` : ''}<div class="th"><span><span class="kbd">click</span> details</span><span><span class="kbd">right-click</span> more</span></div>`;
+}
+
+// ---------- dragging a card (served): its place in its box is kept on the server ----------
+let treeDragState = null;
+function startTreeDrag(ev, id, g) {
+  if (ev.button !== 0 || ev.pointerType === 'touch') return;
+  ev.stopPropagation();
+  const r = TD.rects.get(id);
+  if (!r) return;
+  treeDragState = { pid: ev.pointerId, id, g, sx: ev.clientX, sy: ev.clientY, r0: { ...r }, moved: false };
+}
+window.addEventListener('pointermove', (ev) => {
+  const d = treeDragState;
+  if (!d || ev.pointerId !== d.pid) return;
+  const dx = (ev.clientX - d.sx) / state.t.k, dy = (ev.clientY - d.sy) / state.t.k;
+  if (!d.moved && Math.hypot(dx * state.t.k, dy * state.t.k) < 5) return;
+  if (!d.moved) { d.moved = true; d.g.classList.add('dragging'); hideTip(); }
+  const r = { ...d.r0, x: Math.round(d.r0.x + dx), y: Math.round(d.r0.y + dy) };
+  TD.rects.set(d.id, r); setRect(d.id, r); paintEdges(TD.rects);
+});
+const endTreeDrag = (ev) => {
+  const d = treeDragState;
+  if (!d || ev.pointerId !== d.pid) return;
+  treeDragState = null;
+  if (!d.moved) return;
+  d.g.classList.remove('dragging');
+  svg.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true });
+  const box = state.view?.parentIn.get(d.id), base = baseCache.get(box)?.pos.get(d.id), now = TD.rects.get(d.id);
+  if (box == null || !base || !now) return;
+  const pos = { x: Math.round(base.x + now.x - d.r0.x), y: Math.round(base.y + now.y - d.r0.y) };
+  base.x = pos.x; base.y = pos.y;
+  userPos.set(box + '\n' + d.id, pos);
+  render({ keepTransform: true });
+  WP.api('POST', '/positions', { board: serverRef(box), ref: serverRef(d.id), ...pos, positions: [{ ref: serverRef(d.id), ...pos }] })
+    .catch((e) => toast(`Couldn’t save where that card goes: ${e.message}`));
+};
+window.addEventListener('pointerup', endTreeDrag);
+window.addEventListener('pointercancel', endTreeDrag);
+
+// ---------- rendering, opening and closing ----------
+async function renderTree(opts = {}) {
+  const token = ++renderToken;
+  const t0 = opts.t0 ?? performance.now();
+  const loading = setTimeout(() => $('#loading').classList.add('on'), 220);
+  const done = () => { clearTimeout(loading); $('#loading').classList.remove('on'); };
+  const root = state.container;
+  let view;
+  try { view = LIVE ? await liveTreeView(root, state.open) : localTreeView(root, state.open); }
+  catch (e) {
+    done();
+    if (token !== renderToken) return;
+    console.error(e);
+    if (root !== 'root') {
+      toast(`Couldn’t open that: ${e.message}`);
+      state.container = 'root'; state.selected = null; state.open = new Set(await loadOpen('root')); setHash('root', null);
+      return renderTree(opts);
+    }
+    $('#empty').hidden = false; $('#empty').textContent = `Couldn’t load the map: ${e.message}`;
+    return;
+  }
+  if (token !== renderToken) { done(); return; }
+  const t1 = performance.now();
+  let res;
+  try { res = await layoutOne(view, token); }
+  catch (e) { console.error(e); done(); $('#empty').hidden = false; $('#empty').textContent = 'Layout failed: ' + e.message; return; }
+  done();
+  if (!res || token !== renderToken) return;
+  const t2 = performance.now();
+  state.view = view; state.layout = res;
+  queueMicrotask(() => emit('render', { container: state.container, view }));
+  const settled = treeDraw(view, res, opts);
+  const t3 = performance.now();
+  renderContext(); renderCrumbs(); renderLegend(view);
+  $('#empty').hidden = view.visible.length > 0;
+  $('#empty').textContent = view.visible.length ? '' : 'Nothing inside.';
+  if (opts.keepTransform) { applyTransform(); if (opts.focus) settleCamera(opts.focus); } else fit(false);
+  applySelection();
+  const perf = { fetch: +(t1 - t0).toFixed(1), layout: +(t2 - t1).toFixed(1), draw: +(t3 - t2).toFixed(1), drawn: +(t3 - t0).toFixed(1), cards: res.children.length, edges: view.edges.length };
+  state.perf = perf;
+  if (opts.after) opts.after();
+  await settled;
+  if (token !== renderToken) return;
+  perf.settled = +(performance.now() - t0).toFixed(1);
+  emit('layout', perf);
+}
+let treeTimer = null, treeAskedAt = 0;
+/** Opening and closing come in bursts (a key held down): one view request and one layout for the last of them. */
+function requestTreeRender(opts) {
+  clearTimeout(treeTimer);
+  const t0 = treeAskedAt || performance.now();
+  treeAskedAt = t0;
+  treeTimer = setTimeout(() => { treeAskedAt = 0; render({ ...opts, t0 }); }, LIVE ? 30 : 0);
+}
+/** Opens a card in place (or closes it). The rest of the board stays where it is, moved aside only as far as the box needs. */
+function toggleOpen(id, want) {
+  if (!TREE || state.container === 'q:answer' || id === state.container || !expandable(id)) return false;
+  const on = want ?? !state.open.has(id);
+  if (on === state.open.has(id)) return false;
+  if (on) state.open.add(id); else state.open.delete(id); // what was open inside it stays remembered, for next time
+  saveOpen();
+  requestTreeRender({ keepTransform: true, focus: id });
+  return true;
+}
+/** The least zoom at which a card's name is still easy to read (15 px names: about 11 px on screen). The camera never
+ *  goes below it on its own; a person can still zoom out further. */
+const READ_K = 0.75;
+/** Shows the box (or card) `id` at a readable zoom: all of it if it fits, else its top-left corner (its header and first cards). */
+function showReadable(id, animate = true) {
+  const c = state.layout?.children.find((x) => x.id === id); if (!c) return false;
+  const a = freeArea(), pad = 28;
+  // as far out as it takes to show all of it, but no further than readable and no further in than now
+  const k = clamp(Math.min(state.t.k, (a.w - 2 * pad) / c.width, (a.h - 2 * pad) / c.height), READ_K, Math.max(READ_K, state.t.k));
+  // then centre it, with what's around it on every side; a box bigger than the screen shows its top-left corner
+  const x = c.width * k > a.w - 2 * pad ? a.x + pad - c.x * k : a.x + (a.w - c.width * k) / 2 - c.x * k;
+  const y = c.height * k > a.h - 2 * pad ? a.y + pad - c.y * k : a.y + (a.h - c.height * k) / 2 - c.y * k;
+  setT({ k, x, y }, animate);
+  return true;
+}
+/** After a card opens or closes: keep the camera still if the board still fits; else slide, or zoom out, but only as
+ *  far as names stay readable; past that, go to the card that opened. */
+function settleCamera(focus) {
+  const b = state.bounds; if (!b) return;
+  const a = freeArea(), { k, x, y } = state.t;
+  const L = b.x * k + x, T = b.y * k + y, R = (b.x + b.w) * k + x, B = (b.y + b.h) * k + y;
+  if (L >= a.x - 1 && T >= a.y - 1 && R <= a.x + a.w + 1 && B <= a.y + a.h + 1) return;
+  const kFit = Math.min(a.w / (b.w + 40), a.h / (b.h + 20), 1.1);
+  if (TREE) {
+    if (kFit >= READ_K) { fit(true); return; }
+    if (focus && TD.boxes.has(focus)) { showReadable(focus); return; } // it opened: show it, readable
+    if (k < READ_K) { // it closed while zoomed out: back to a readable zoom around it
+      const c = state.layout?.children.find((q) => q.id === focus);
+      if (c) { setT({ k: READ_K, x: a.x + a.w / 2 - (c.x + c.width / 2) * READ_K, y: a.y + a.h / 2 - (c.y + c.height / 2) * READ_K }, true); return; }
+    }
+    if (focus) bringIntoView(focus);
+    return;
+  }
+  if (kFit >= k) {
+    let nx = x, ny = y;
+    if (R > a.x + a.w) nx -= R - (a.x + a.w);
+    if (L + (nx - x) < a.x) nx += a.x - (L + (nx - x));
+    if (B > a.y + a.h) ny -= B - (a.y + a.h);
+    if (T + (ny - y) < a.y) ny += a.y - (T + (ny - y));
+    setT({ k, x: nx, y: ny }, true);
+    return;
+  }
+  if (kFit >= 0.3) { fit(true); return; }
+  bringIntoView(focus);
+}
+/** Where a ref sits: [ref, its parent, …, 'root'], or null when it isn't on the map. Served, asks the server once. */
+async function ancestorsOf(ref) {
+  if (!ref) return null;
+  if (ref === 'root') return ['root'];
+  if (!LIVE) return parentOf.has(ref) ? chain(ref) : null;
+  const known = () => { chainCache.delete(ref); const c = chain(ref); return c.slice(0, -1).every((x) => treeKnown.has(x)) ? c : null; };
+  const k = known();
+  if (k) return k;
+  try {
+    const r = await WP.api('POST', '/view', { root: serverRef(ref), open: [] });
+    if (r?.root) absorbTreeCard(r.root, 'root');
+    absorbCrumbs(r?.crumbs);
+    return known();
+  } catch { return null; }
+}
+/** Shows cards where they are: zooms out only as far as needed for all of them, and opens their boxes in place. */
+async function revealMany(refs, { select: sel = null, after, flash = true } = {}) {
+  refs = [...new Set(refs.filter(Boolean).map((r) => (r.startsWith('m:') ? 'f:' + r.slice(2) : r.startsWith('x:') ? connEntity(r) : r)))];
+  const chains = (await Promise.all(refs.map(ancestorsOf))).filter(Boolean);
+  if (!chains.length) { if (sel) toast('That isn’t on this map.'); return; }
+  let root = state.container === 'q:answer' ? 'root' : state.container;
+  const under = (c, r) => (r === 'root' ? c[0] !== 'root' : c.indexOf(r) > 0);
+  if (!chains.every((c) => under(c, root))) root = chain(root).find((r) => chains.every((c) => under(c, r))) || 'root';
+  const opens = [];
+  for (const c of chains) { const i = c.indexOf(root); opens.push(...c.slice(1, i < 0 ? c.length - 1 : i)); }
+  const fin = () => {
+    const g = sel && state.chipEls?.get(sel);
+    if (g) { if (flash) { g.classList.remove('flash'); void g.getBBox(); g.classList.add('flash'); } centerOn(sel); }
+    else if (refs.length > 1) frameItems(refs); // a flow step: both ends in view
+    after?.();
+  };
+  await go(root, { select: sel, addOpen: opens, after: fin });
+}
+/** Arrow keys: to the nearest card in that direction. */
+function arrowNav(dir) {
+  const L = state.layout?.children || [];
+  if (!L.length) return;
+  const cur = typeof state.selected === 'string' ? L.find((c) => c.id === state.selected) : null;
+  if (!cur) { const first = L.filter((c) => c.depth === 0).sort((a, b) => a.y - b.y || a.x - b.x)[0] || L[0]; select(first.id); bringIntoView(first.id); return; }
+  const cx = cur.x + cur.width / 2, cy = cur.y + (cur.box ? 30 : cur.height / 2);
+  let best = null, bs = Infinity;
+  for (const c of L) {
+    if (c === cur) continue;
+    const ox = c.x + c.width / 2, oy = c.y + (c.box ? 30 : c.height / 2);
+    const dx = ox - cx, dy = oy - cy;
+    const along = dir === 'right' ? dx : dir === 'left' ? -dx : dir === 'down' ? dy : -dy;
+    if (along <= 4) continue;
+    const s = along + 2.2 * (dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx));
+    if (s < bs) { bs = s; best = c; }
+  }
+  if (best) { select(best.id); bringIntoView(best.id); }
+}
+function treePanel(item, i) {
+  const t = i.t || {};
+  const actions = [];
+  if (expandable(item) && state.container !== item) {
+    actions.push(`<button class="btn soft" data-open="${hk(item)}">${iconI('zoomin')}Zoom in</button>`);
+    actions.push(`<button class="btn soft" data-xp="${hk(item)}">${iconI(state.open.has(item) ? 'minus' : 'plus')}${state.open.has(item) ? 'Close' : 'Open here'}</button>`);
+  }
+  if (!state.view?.parentIn?.has(item) && state.container !== item) actions.push(`<button class="btn soft" data-go="${hk(item)}">Show on map</button>`);
+  let html = `<div class="sec">${header(i)}${i.path ? pathBox(i.path) : ''}${actions.length ? `<div class="actions">${actions.join('')}</div>` : ''}</div>`;
+  html += `<div class="sec"><div class="stats"><div><b>${fmt(+t.files || 0)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? '' : `<div><b>${fmt(+t.loc || 0)}</b><span>lines</span></div>`}<div><b>${+t.children || 0}</b><span>inside</span></div></div></div>`;
+  const inside = LIVE ? (state.view?.items || []).filter((x) => x.parent === item).map((x) => x.id) : tkids.get(item) || [];
+  html += listSec('Inside', inside.map((k) => rowFor(k, statsOf(k)?.files > 1 ? plural(statsOf(k).files, 'file') : '')));
+  const c = connections(item);
+  html += listSec('Used by', c.inn) + listSec('Depends on', c.out);
+  return html;
+}
+
 // ======================= render =======================
 function roundedPath(pts, r = 10) {
   let d = `M${pts[0].x},${pts[0].y}`;
@@ -1526,12 +2460,13 @@ function layoutOne(view, token) {
   const run = layoutQueue.then(async () => {
     if (token !== renderToken) return null;
     viewForCards = view;
-    try { return await layout(view); } finally { viewForCards = null; }
+    try { return await (view.tree ? treeLayout(view) : layout(view)); } finally { viewForCards = null; }
   });
   layoutQueue = run.catch(() => {});
   return run;
 }
 async function render(opts = {}) {
+  if (TREE && state.container !== 'q:answer') return renderTree(opts);
   const token = ++renderToken;
   const loading = setTimeout(() => $('#loading').classList.add('on'), 160);
   const done = () => { clearTimeout(loading); $('#loading').classList.remove('on'); };
@@ -1750,7 +2685,9 @@ function itemMenu(id) {
   return [
     { title: i.name },
     id.startsWith('x:') ? { label: `Go to ${i.name}`, icon: 'right', hint: '2×click', run: () => reveal(real) }
-      : drillable(real) && state.container !== real ? { label: 'Open', icon: 'drill', hint: '2×click', run: () => open(real) } : null,
+      : drillable(real) && state.container !== real ? { label: TREE ? 'Zoom in' : 'Open', icon: TREE ? 'zoomin' : 'drill', hint: TREE ? 'Enter' : '2×click', run: () => open(real) } : null,
+    TREE && expandable(real) && state.container !== real && state.container !== 'q:answer' && !id.startsWith('x:')
+      ? (state.open.has(real) ? { label: 'Close', icon: 'minus', hint: 'Space', run: () => toggleOpen(real, false) } : { label: 'Open here', icon: 'plus', hint: 'Space', run: () => toggleOpen(real, true) }) : null,
     state.container === 'q:answer' && !id.startsWith('x:') ? { label: 'Show on the map', icon: 'external', run: () => reveal(real) } : null,
     EXPORTED ? (HOST_ASK ? { label: 'Ask about this', icon: 'spark', run: () => askHost([real]) } : null) : { label: 'Ask about this', icon: 'spark', run: () => addAskContext(real) },
     { label: 'Show details', icon: 'panel', run: () => { setPanel(true); if (id.startsWith('x:')) reveal(real); else select(id); } },
@@ -1773,7 +2710,7 @@ function edgeMenu(e) {
 }
 function canvasMenu() {
   return [
-    { label: 'Fit to screen', icon: 'fit', hint: 'F', run: () => fit(true) },
+    { label: 'Fit to screen', icon: 'fit', hint: 'F', run: () => fit(true, true) },
     state.container !== 'root' ? { label: 'Up one level', icon: 'left', hint: '⌫', run: up } : null,
     state.container !== 'root' ? { label: 'Back to overview', icon: 'home', run: () => go('root') } : null,
     '-',
@@ -1816,10 +2753,14 @@ function freeArea() {
   const bottom = open && sheet ? $('#panel').offsetHeight + 24 : $('#ask').offsetHeight + 36;
   return { x: 16, y: top, w: Math.max(200, r.width - panelW - 32), h: Math.max(140, r.height - top - bottom) };
 }
-function fit(animate) {
+function fit(animate, any) {
   const b = state.bounds; if (!b) return;
   const a = freeArea();
   const k = Math.min(a.w / (b.w + 40), a.h / (b.h + 20), 1.1);
+  if (TREE && !any && k < READ_K) { // too big to read whole: readable, from the top left (the F key still fits it all)
+    setT({ k: READ_K, x: a.x + 20 - b.x * READ_K, y: a.y + 8 - b.y * READ_K }, animate);
+    return;
+  }
   setT({ k, x: a.x + (a.w - b.w * k) / 2 - b.x * k, y: a.y + Math.max(0, (a.h - b.h * k) / 2) - b.y * k }, animate);
 }
 function zoomBy(f, cx, cy) {
@@ -1891,7 +2832,7 @@ window.addEventListener('resize', () => {
 });
 $('#z-in').onclick = () => zoomBy(1.25);
 $('#z-out').onclick = () => zoomBy(0.8);
-$('#z-fit').onclick = () => fit(true);
+$('#z-fit').onclick = () => fit(true, true);
 
 // ======================= navigation =======================
 function setHash(container, sel) {
@@ -1915,12 +2856,21 @@ function readHash() {
 }
 window.addEventListener('popstate', () => { const { v, s } = readHash(); go(v, { select: s, push: false }); });
 
-async function go(container, { select: sel = null, push = true, zoomFrom = null, after, force = false } = {}) {
+async function go(container, { select: sel = null, push = true, zoomFrom = null, after, force = false, addOpen = null } = {}) {
   hideTip();
   custom.panel = null;
+  const prev = state.container;
   const changed = container !== state.container;
   state.container = container; state.selected = sel;
   if (push) setHash(container, sel);
+  if (TREE && container !== 'q:answer') {
+    // each zoom target opens the way it was left
+    if (changed) { const o = await loadOpen(container, prev); if (state.container !== container) return; state.open = new Set(o); }
+    let grew = false;
+    for (const a of addOpen || []) if (a !== container && !state.open.has(a)) { state.open.add(a); grew = true; }
+    if (grew) saveOpen();
+    if (!changed && (grew || force)) { await render({ keepTransform: true, focus: sel, after: () => { renderPanel(); if (after) after(); } }); return; }
+  }
   if (!changed && state.layout && !force) { applySelection(); renderPanel(); if (after) after(); return; }
   const c = zoomFrom && state.layout?.children.find((x) => x.id === zoomFrom);
   if (c) {
@@ -1945,6 +2895,7 @@ function open(item) {
 }
 function up() { if (state.container === 'root') return; closeSheet(); const from = state.container; go(parentOf.get(from) || 'root', { select: from }); }
 async function reveal(item) {
+  if (TREE) return revealMany([item], { select: item === 'root' ? null : item });
   if (item === 'root') return go('root');
   if (LIVE && !parentOf.has(item)) await ensureKnown(item);
   // a card inside a folded package: open the package's box first
@@ -1965,6 +2916,17 @@ function bringIntoView(item) {
   if (box.t + box.h > a.y + a.h) dy = a.y + a.h - (box.t + box.h);
   if (box.t + dy < a.y) dy = a.y - box.t;
   if (dx || dy) setT({ k, x: x + dx, y: y + dy }, true);
+}
+/** Moves the camera so all these cards are in the free area (zooming out as far as needed, in no further than 1). */
+function frameItems(ids) {
+  const L = (state.layout?.children || []).filter((c) => ids.includes(c.id));
+  if (!L.length) return;
+  const l = Math.min(...L.map((c) => c.x)), t = Math.min(...L.map((c) => c.y));
+  const r = Math.max(...L.map((c) => c.x + c.width)), b = Math.max(...L.map((c) => c.y + c.height));
+  const a = freeArea(), pad = 48;
+  const k = Math.min(1, (a.w - 2 * pad) / Math.max(1, r - l), (a.h - 2 * pad) / Math.max(1, b - t));
+  if (k < READ_K) { centerOn(L.find((c) => c.id === ids[0])?.id || L[0].id); return; } // too far apart to read both: the first
+  setT({ k, x: a.x + a.w / 2 - ((l + r) / 2) * k, y: a.y + a.h / 2 - ((t + b) / 2) * k }, true);
 }
 function centerOn(item) {
   const c = state.layout?.children.find((x) => x.id === item); if (!c) return;
@@ -1994,6 +2956,13 @@ function applySelection() {
   }
   const g = state.chipEls?.get(sel); if (!g) return;
   svg.classList.add('dim'); g.classList.add('sel', 'hl');
+  if (TREE && TD.boxes.has(sel)) { // an open box: the lines that cross its edge
+    for (const x of state.edgeEls.values()) {
+      const ia = within(x.e.a, sel), ib = within(x.e.b, sel);
+      if (ia !== ib) { mark(x); state.chipEls.get(ia ? x.e.b : x.e.a)?.classList.add('hl'); }
+    }
+    return;
+  }
   for (const x of state.edgeEls.values()) if (x.e.a === sel || x.e.b === sel) { mark(x); state.chipEls.get(x.e.a === sel ? x.e.b : x.e.a)?.classList.add('hl'); }
 }
 
@@ -2004,7 +2973,7 @@ function renderContext() {
     return;
   }
   const i = info(state.container);
-  const kind = state.container === 'root' ? 'Overview' : i.type === 'node' ? i.kind.charAt(0).toUpperCase() + i.kind.slice(1) : i.type === 'dir' ? 'Folder' : i.type === 'file' ? 'File' : i.type;
+  const kind = state.container === 'root' ? 'Overview' : i.type === 'node' ? i.kind.charAt(0).toUpperCase() + i.kind.slice(1) : i.type === 'dir' ? 'Folder' : i.type === 'file' ? 'File' : Cap(String(i.type));
   const badge = state.container === 'root' ? '' : `<span class="ico" style="--c:${colorOf(i)}">${icon(iconKey(i))}</span>`;
   $('#context').innerHTML = `<div class="k">${badge}${h(kind)}</div><h1>${h(i.name)}</h1>${i.desc ? `<p class="cd" id="ctx-desc">${h(i.desc)}</p>` : ''}${state.view?.hidden ? `<p class="cx" style="color:var(--text-3);font-size:12.5px;margin-top:8px">${state.view.hidden} more exports aren't imported by name anywhere; they're listed in the details panel.</p>` : ''}${i.desc ? '<button type="button" class="ctx-more" aria-controls="ctx-desc" hidden></button>' : ''}`;
   foldContext();
@@ -2037,7 +3006,7 @@ function renderCrumbs() {
   $('#btn-up').hidden = state.container === 'root';
 }
 function renderLegend(view) {
-  const total = {}; for (const l of LIVE ? allLiveLinks() : G.links) total[l.k] = (total[l.k] || 0) + 1;
+  const total = {}; if (view.kindTotals) Object.assign(total, view.kindTotals); else for (const l of LIVE ? allLiveLinks() : G.links) total[l.k] = (total[l.k] || 0) + 1;
   const here = {}; for (const e of view.edges) here[e.k] = (here[e.k] || 0) + 1;
   const L = $('#legend'); L.innerHTML = '<div class="lh">Show connections</div>';
   const techRow = () => { const lab = document.createElement('label'); lab.className = 'tech' + (technical() ? '' : ' off'); lab.innerHTML = `<input type="checkbox" ${technical() ? 'checked' : ''}><span>Show technical detail</span><span class="tog" style="margin-left:auto"></span>`; lab.querySelector('input').onchange = (ev) => setTechnical(ev.target.checked); return lab; };
@@ -2052,7 +3021,7 @@ function renderLegend(view) {
     L.appendChild(lab);
   }
   L.appendChild(techRow());
-  if (pkgs.size || view.groups?.length || view.folded?.size) {
+  if (!TREE && (pkgs.size || view.groups?.length || view.folded?.size)) {
     const lab = document.createElement('label'); lab.className = 'tech' + (pkgBoxes ? '' : ' off');
     lab.innerHTML = `<input type="checkbox" ${pkgBoxes ? 'checked' : ''}><span>Show package boxes</span><span class="tog" style="margin-left:auto"></span>`;
     lab.querySelector('input').onchange = (ev) => { lab.classList.toggle('off', !ev.target.checked); setPkgBoxes(ev.target.checked); };
@@ -2139,6 +3108,7 @@ function renderPanel() {
   panel.scrollTop = 0;
   panel.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); reveal(a.dataset.go); }));
   panel.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); open(a.dataset.open); }));
+  panel.querySelectorAll('[data-xp]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); toggleOpen(a.dataset.xp); }));
   panel.querySelectorAll('[data-flow]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); startFlow(a.dataset.flow); }));
   panel.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); select(a.dataset.sel); centerOn(a.dataset.sel); }));
   panel.querySelector('[data-goroot]')?.addEventListener('click', () => go('root'));
@@ -2175,7 +3145,7 @@ function systemsSection(tops) {
 
 function overviewPanel() {
   const p = G.project;
-  const tops = kids.get('root') || [];
+  const tops = TREE && LIVE ? (state.view?.tree && state.container === 'root' ? state.view.items.filter((x) => x.depth === 0).map((x) => x.id) : []) : kids.get('root') || [];
   const undescribed = G.files.filter((f) => f.auto).length + routes.filter((r) => r.auto).length;
   return `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--accent)">${icon('feature')}</span><span class="kind">${PLAN ? 'Blueprint' : 'Codebase'}</span></div><h2 class="pt">${h(p.name)}</h2>${p.summary ? `<p class="pd">${h(p.summary)}</p>` : ''}
       <div class="stats" style="margin-top:14px"><div><b>${fmt(G.meta.counts.files)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? `<div><b>${fmt((G.screens || []).length)}</b><span>screens</span></div>` : `<div><b>${fmt(G.meta.counts.loc)}</b><span>lines</span></div>`}<div><b>${fmt(LIVE ? G.live?.counts?.routes ?? routes.length : routes.length)}</b><span>endpoints</span></div></div>
@@ -2184,7 +3154,7 @@ function overviewPanel() {
     ${listSec('Guided flows', G.flows.map((f) => `<a class="row" data-flow="${hk(f.id)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(f.title)}</div>${f.description ? `<div class="rd">${h(f.description)}</div>` : ''}</span><span class="rc">${f.steps.length} steps</span></a>`))}
     ${listSec('Repositories', G.meta.repos.map((r) => `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(r.name)}</div><div class="rp">${h(r.branch || '')} @ ${h((r.head || '').slice(0, 7))}</div></span></div>`))}
     ${p.entrypoints?.length ? listSec('Entrypoints', p.entrypoints.filter((e) => files.has(e)).map((e) => rowFor('f:' + e))) : ''}
-    <div class="sec" style="color:var(--text-3);line-height:1.7;font-size:12px">Click a card to inspect it · double-click to open it${LIVE ? ' · drag it to move it' : ''}<br><span class="kbd">/</span> search · <span class="kbd">⌫</span> up · <span class="kbd">F</span> fit · <span class="kbd">P</span> inspector</div>
+    <div class="sec" style="color:var(--text-3);line-height:1.7;font-size:12px">${TREE ? `Click a card to inspect it · <b>+</b> or <span class="kbd">space</span> opens it in place · double-click or <span class="kbd">↵</span> zooms into it${LIVE ? ' · drag it to move it' : ''}<br><span class="kbd">←↑↓→</span> move · <span class="kbd">/</span> search · <span class="kbd">⌫</span> zoom out · <span class="kbd">F</span> fit · <span class="kbd">P</span> inspector` : `Click a card to inspect it · double-click to open it${LIVE ? ' · drag it to move it' : ''}<br><span class="kbd">/</span> search · <span class="kbd">⌫</span> up · <span class="kbd">F</span> fit · <span class="kbd">P</span> inspector`}</div>
     <div class="sec credit"><b>wallplan</b>${LIVE ? '' : ' · a read-only copy'}<br>Based on <a href="https://github.com/haydenschmitty/floorplan" target="_blank" rel="noopener">Floorplan</a> by Hayden Smith (MIT).</div>`;
 }
 
@@ -2208,10 +3178,12 @@ function connections(item) {
 
 function itemPanel(item, viaConnector) {
   const i = info(item);
+  if (TREE && i.t) return treePanel(item, i);
   let html = `<div class="sec">${header(i)}`;
   const actions = [];
-  if (drillable(item) && state.container !== item) actions.push(`<button class="btn soft" data-open="${hk(item)}">${iconI('drill')}Open</button>`);
-  if (viaConnector || (parentOf.get(item) !== state.container && state.container !== item)) actions.push(`<button class="btn soft" data-go="${hk(item)}">Show on map</button>`);
+  if (drillable(item) && state.container !== item) actions.push(`<button class="btn soft" data-open="${hk(item)}">${iconI(TREE ? 'zoomin' : 'drill')}${TREE ? 'Zoom in' : 'Open'}</button>`);
+  if (TREE && expandable(item) && state.container !== item && state.container !== 'q:answer') actions.push(`<button class="btn soft" data-xp="${hk(item)}">${iconI(state.open.has(item) ? 'minus' : 'plus')}${state.open.has(item) ? 'Close' : 'Open here'}</button>`);
+  if (TREE ? state.container !== item && !state.view?.parentIn?.has(item) : viaConnector || (parentOf.get(item) !== state.container && state.container !== item)) actions.push(`<button class="btn soft" data-go="${hk(item)}">Show on map</button>`);
   if (i.type === 'node' || i.type === 'dir') {
     const n = i.n, s = statsOf(item);
     if (n?.details) html += n.details.split(/\n\n+/).map((p) => `<p class="pd" style="margin-top:8px">${h(p)}</p>`).join('');
@@ -2332,9 +3304,9 @@ async function liveSearch() {
   const list = Array.isArray(res) ? res : res?.results || res?.items || [];
   sItems = list.map((x) => {
     const parent = x?.parent ? localId(String(x.parent)) : null;
-    const id = absorbCard(x, parent);
+    const id = TREE ? absorbTreeCard(x, parent) : absorbCard(x, parent);
     if (!id || id === 'root') return null;
-    if (parent && !parentOf.has(id)) parentOf.set(id, parent);
+    if (parent && !parentOf.has(id) && !TREE) parentOf.set(id, parent); // in the grouped view, places come from the tree
     return asItem(id);
   }).filter((x) => x && (technical() || (x.kind !== 'function' && x.kind !== 'class'))).slice(0, 40);
   paintResults();
@@ -2498,8 +3470,9 @@ async function flowStep() {
   document.body.classList.add('in-flow'); // answer walkthroughs and the tour play flows too
   const { f, i } = state.flow;
   const a = f.steps[i].ref, b = f.steps[i + 1]?.ref;
-  if (LIVE) { await ensureRefs([a, b]); if (state.flow?.f !== f || state.flow.i !== i) return; }
-  const container = b ? lcaContainer(a, b) : parentOf.get(a) || 'root';
+  if (LIVE && TREE) { await Promise.all([a, b].filter(Boolean).map(ancestorsOf)); if (state.flow?.f !== f || state.flow.i !== i) return; }
+  else if (LIVE) { await ensureRefs([a, b]); if (state.flow?.f !== f || state.flow.i !== i) return; }
+  const container = TREE ? null : b ? lcaContainer(a, b) : parentOf.get(a) || 'root';
   const bar = $('#flowbar'); bar.hidden = false;
   bar.innerHTML = `<div class="ft"><div class="fk">${h(f.title)} · step ${i + 1} of ${f.steps.length}</div><b>${h(info(a).name)}</b>${b ? ` <span>→</span> <b>${h(info(b).name)}</b>` : ''}<br><span>${h(f.steps[i].note)}</span><div class="dots">${f.steps.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div></div>
     <button class="btn icon" id="fl-prev" ${i === 0 ? 'disabled' : ''}>${iconI('left')}</button><button class="btn icon" id="fl-next">${iconI(i >= f.steps.length - 1 ? 'x' : 'right')}</button><button class="btn icon" id="fl-x" title="Exit">${iconI('x')}</button>`;
@@ -2508,6 +3481,7 @@ async function flowStep() {
   $('#fl-x').onclick = stopFlow;
   // an answer's walkthrough plays on the answer board itself
   if (state.flow.inPlace) { if (state.container === 'q:answer') highlightFlow(a, b); else go('q:answer', { after: () => highlightFlow(a, b) }); }
+  else if (TREE) revealMany([a, b], { after: () => { if (state.flow?.f === f && state.flow.i === i) highlightFlow(a, b); } }); // both steps shown where they are, their boxes opened in place
   else go(container, { after: () => highlightFlow(a, b) });
 }
 function highlightFlow(a, b) {
@@ -2977,7 +3951,13 @@ phoneQuery.addEventListener('change', placeZoom); placeZoom();
 $('#btn-panel').onclick = () => setPanel(document.body.classList.contains('no-panel'));
 Object.assign(state.kinds, store.get('kinds', {}));
 window.addEventListener('keydown', (ev) => {
-  if (pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;
+  const tg = ev.target;
+  if (pal.classList.contains('open') || /^(INPUT|TEXTAREA|SELECT)$/.test(tg?.tagName || '') || tg?.isContentEditable) return;
+  if ((ev.key === ' ' || ev.key === 'Enter') && /^(BUTTON|A|SUMMARY)$/.test(tg?.tagName || '')) return; // a focused button does its own thing
+  if (!$('#modal').classList.contains('open') && TREE && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+    if (ev.key === ' ') { ev.preventDefault(); if (typeof state.selected === 'string') toggleOpen(state.selected); return; }
+    if (!state.flow && /^Arrow(Up|Down|Left|Right)$/.test(ev.key)) { ev.preventDefault(); arrowNav(ev.key.slice(5).toLowerCase()); return; }
+  }
   if (ev.key === '/' || (ev.key === 'k' && (ev.metaKey || ev.ctrlKey))) { ev.preventDefault(); openPalette(); }
   else if (ev.key === 'Backspace') { ev.preventDefault(); up(); }
   else if (ev.key === 'Escape') {
@@ -2985,7 +3965,7 @@ window.addEventListener('keydown', (ev) => {
     else if (isPhone() && !document.body.classList.contains('no-panel')) closeSheet(); // on a phone the first Escape puts the details sheet away
     else if (state.flow) stopFlow(); else if (state.selected) select(null); else up();
   }
-  else if (ev.key === 'f' || ev.key === 'F') fit(true);
+  else if (ev.key === 'f' || ev.key === 'F') fit(true, true);
   else if (ev.key === 'p' || ev.key === 'P') $('#btn-panel').click();
   else if (ev.key === 'Enter' && typeof state.selected === 'string') open(state.selected);
   else if (state.flow && ev.key === 'ArrowRight') $('#fl-next')?.click();
@@ -3077,6 +4057,19 @@ window.Floorplan = Object.freeze({
   // wallplan: packages, and (served) the server's persistence API
   product: 'wallplan',
   packages: pkgs, setPackageFold: setPkgFold,
+  // the grouped view (VIEW.md): null on a map built before it
+  tree: TREE ? Object.freeze({
+    maxPerLevel: MAX_PER, expandable, toggle: toggleOpen, isOpen: (id) => state.open.has(id), reveal: (refs, o) => revealMany([].concat(refs), o || {}),
+    view: () => state.view, layout: () => state.layout, perf: () => state.perf, flush: () => (LIVE ? flushOpen(false) : Promise.resolve()),
+    show: (id) => bringIntoView(id),
+    readK: READ_K,
+    lines: () => ({ ...(state.lineStats || {}), all: !!state.allLines }),
+    /** Tuning: { crowd, keep, bundle }; redraws. */
+    lineOptions(o) { Object.assign(LINES, o || {}); return render({ keepTransform: true }); },
+    showAllLines(on) { $('#morelines button') && (!!state.allLines !== !!on) && $('#morelines button').click(); return !!state.allLines; },
+    hover: (id) => hoverLines(id),
+    setOpen(list) { state.open = new Set([].concat(list || []).map(String)); saveOpen(); return render({ keepTransform: true }); },
+  }) : null,
   live: LIVE ? Object.freeze({
     api: WP.api, sse: WP.sse, engine: WP.BOOT.engine || null,
     serverRef, localId,
@@ -3099,6 +4092,8 @@ state.container = init.v; state.selected = init.s;
 if (LIVE && init.s) ensureKnown(init.s).catch(() => {});
 if (init.s && isPhone()) { document.body.classList.remove('no-panel'); $('#btn-panel').setAttribute('aria-expanded', 'true'); } // a shared link to a box opens its details
 const fontsReady = document.fonts?.ready ? Promise.race([document.fonts.ready, new Promise((ok) => setTimeout(ok, 1500))]) : Promise.resolve();
+// the grouped view opens the way it was left
+if (TREE) { try { state.open = new Set(await loadOpen(state.container === 'q:answer' ? 'root' : state.container)); } catch {} }
 fontsReady.then(() => render({ after: () => { renderPanel(); emit('ready', {}); if (PLAN && window.FLOORPLAN_SERVER) showChangeResult(); } }));
 })();
 </script>

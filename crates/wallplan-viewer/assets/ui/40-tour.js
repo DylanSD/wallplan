@@ -89,6 +89,7 @@
 
   function go(s) {
     if (!s.ref || s.ref === 'root') { SC.go('root', { select: null }); return; }
+    if (SC.tree) { SC.reveal(s.ref); return; } // the grouped view opens the boxes it sits in, where they are
     const parent = SC.parentOf(s.ref) || 'root';
     if (parent === 'root') SC.go('root', { select: s.ref }); // stay on the overview, just highlight the card
     else SC.reveal(s.ref);

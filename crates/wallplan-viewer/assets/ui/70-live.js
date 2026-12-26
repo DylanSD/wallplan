@@ -14,6 +14,8 @@
   const FIELDS = {
     node: [['label', 'Name'], ['summary', 'Description']],
     package: [['label', 'Name'], ['summary', 'Description']],
+    group: [['label', 'Name'], ['summary', 'Description']],
+    folder: [['label', 'Name'], ['summary', 'Description']],
     file: [['name', 'Name'], ['description', 'Description']],
     module: [['name', 'Name'], ['description', 'Description']],
     route: [['name', 'Name'], ['description', 'Description']],
