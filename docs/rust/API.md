@@ -14,7 +14,7 @@ whatever the content type says. Errors are `{"error": "<message>"}` with 400 or 
 | `pkg:<dir>` | package (its id). Board ref `pkg:<dir>@n:<node>` = only that node's files in the package |
 | `d:<scope>\|<folder>` | folder chip on board `<scope>` (`n:<id>`, `pkg:…`, `root`), e.g. `d:n:big\|big/a` |
 | `f:<path>` | file |
-| `r:<METHOD /path>` | route. The API and the store use these stable keys; `r:<index>` (Floorplan) is accepted on input. `graph.ndjson` and exports write `r:<index>` as Floorplan does |
+| `r:<index>` | route, by its index in the graph's routes (as Floorplan and the viewer name them). Every response uses `r:<index>`; a translated object also carries `"key": "METHOD /path"`. The store keeps user data (comments, edits, flows, positions) under the stable `r:<METHOD /path>`, so it survives rebuilds that renumber routes; both forms are accepted on input |
 
 ## GET /api/meta
 
@@ -85,7 +85,7 @@ the package that holds all of them; the rest one by one, or in folder chips when
 |---|---|---|
 | GET `/graph.ndjson` | | `application/x-ndjson`, streamed: `meta`, `node`, `package`, `file`, `route`, `link`, `flow` (incl. the person's, `custom:true`), `tour`, `health` (with `dismissed`), `screen`, `end` |
 | GET `/file?path=` | | `{card, routes:[Card], crumbs, out:[link], in:[link]}` (file-level links with their extra fields, ≤2000 each) |
-| GET `/search?q=&limit=` | | `{results:[{ref, type, label, summary, path?, node?, parent}]}` |
+| GET `/search?q=&limit=` | | `{results:[{ref, type, label, summary, path?, node?, parent, key? (routes)}]}` |
 | GET `/comments?ref=&open=1` | | `{comments:[{id, ref, parent_id, author, body, created_at, updated_at, resolved_at}]}` flat, each root followed by its replies; all refs when no ref |
 | POST `/comments` | `{ref, body, parent_id?, author?}` | `{comment}` |
 | PATCH `/comments` | `{id, body?, resolved?}` | `{comment}` |

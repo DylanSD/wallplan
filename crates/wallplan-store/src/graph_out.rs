@@ -50,7 +50,10 @@ impl Store {
                 Value::Object(m) => {
                     let mut key = None;
                     for (k, x) in m.iter_mut() {
-                        if let (true, Value::String(s)) = (matches!(k.as_str(), "ref" | "a" | "b" | "open" | "parent" | "id"), &*x) {
+                        if let (true, Value::String(s)) = (
+                            matches!(k.as_str(), "ref" | "a" | "b" | "open" | "parent" | "id"),
+                            &*x,
+                        ) {
                             if let Some(rk) = s.strip_prefix("r:") {
                                 if let Some(i) = idx.get(rk) {
                                     if k == "ref" {

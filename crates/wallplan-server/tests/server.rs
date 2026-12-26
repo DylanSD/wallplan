@@ -208,7 +208,12 @@ async fn meta_board_and_file() {
             .unwrap();
     assert_eq!(r.status(), 404);
 
-    t.send(reqwest::Method::POST, "/api/edits", json!({ "ref": "r:0", "field": "name", "value": "Item list" })).await;
+    t.send(
+        reqwest::Method::POST,
+        "/api/edits",
+        json!({ "ref": "r:0", "field": "name", "value": "Item list" }),
+    )
+    .await;
     let edits = t.get("/api/edits").await;
     assert_eq!(edits["edits"][0]["ref"], "r:0");
     assert_eq!(edits["edits"][0]["key"], "GET /items");
