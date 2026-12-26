@@ -83,6 +83,11 @@ echo '<your nasd key>'             > ~/.config/wallplan/nasd-key    # or NASD_KE
 chmod 600 ~/.config/wallplan/nasd-key
 ```
 
+When `wallplan map` finds no map of your exact checkout on the NAS, it shows the newest earlier one (its commit,
+the commit's date, which device built it and when, and how many commits behind it is) and asks whether to build a
+new one; `--rebuild` builds without asking and `--use-latest` uses the older map. When the checkout is mapped already
+it says it's up to date, and points out a newer map of the branch that you haven't pulled yet.
+
 Then `map`, `build`, `refresh`, `serve` and `demo` pull first and push after. When the NAS already has the map
 for this commit (and the same architecture and descriptions), it's downloaded instead of scanning the code; a map
 built here is uploaded for the others. `serve` sends changes about 10 seconds after the last one and checks for

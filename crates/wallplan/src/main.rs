@@ -85,6 +85,12 @@ enum Cmd {
         /// Scan and build, but don't start the server
         #[arg(long)]
         no_serve: bool,
+        /// When the NAS has no map of this checkout, build one without asking
+        #[arg(long, conflicts_with = "use_latest")]
+        rebuild: bool,
+        /// When the NAS has no map of this checkout, use its newest earlier map without asking
+        #[arg(long)]
+        use_latest: bool,
     },
     /// Try it without a codebase: write a made-up online shop, map it, and open the map
     Demo {
@@ -374,9 +380,10 @@ fn main() -> Result<()> {
                 println!("{}", out.report);
             }
         }
-        Cmd::Map { root, no_open, no_serve } => {
+        Cmd::Map { root, no_open, no_serve, rebuild, use_latest } => {
             let root = root_of(root)?;
-            map_and_serve(&root, 4378, !no_open, !no_serve)?;
+            let choice = if rebuild { nas::Choice::Rebuild } else if use_latest { nas::Choice::UseLatest } else { nas::Choice::Ask };
+            map_and_serve(&root, 4378, !no_open, !no_serve, choice)?;
         }
         Cmd::Demo { dir, scale, port, no_open, no_serve } => {
             let dir = dir.unwrap_or_else(|| std::env::temp_dir().join("wallplan-demo"));
@@ -384,7 +391,7 @@ fn main() -> Result<()> {
             let root = dir.canonicalize()?;
             println!("DEMO  wrote a made-up shop ({n} files) to {}", root.display());
             // shared on a NAS as `demo-shop` (see nas::project_for), apart from real projects
-            map_and_serve(&root, port, !no_open, !no_serve)?;
+            map_and_serve(&root, port, !no_open, !no_serve, nas::Choice::Rebuild)?;
         }
         Cmd::Serve { root, port, engine, model, no_open, stop, lan, stay } => {
             let root = root_of(root)?;
@@ -485,7 +492,7 @@ fn pick_engine(name: Option<&str>) -> Result<wallplan_harness::Engine> {
 /// Scan, write a starter architecture.json when there is none, build, then serve.
 /// With a NAS: its architecture, descriptions and user data first; its map of this very code and inputs instead of
 /// scanning when it has one; else the map built here is sent for the other devices.
-fn map_and_serve(root: &Path, port: u16, open_browser: bool, serve_it: bool) -> Result<()> {
+fn map_and_serve(root: &Path, port: u16, open_browser: bool, serve_it: bool, choice: nas::Choice) -> Result<()> {
     let t = std::time::Instant::now();
     let sync = nas_start(root);
     let map = map_of(root);
@@ -500,10 +507,31 @@ fn map_and_serve(root: &Path, port: u16, open_browser: bool, serve_it: bool) -> 
         println!("no architecture.json yet: wrote a starter one from the code's packages");
     }
     let key = sync.as_ref().and_then(|_| nas::key(root, &map));
-    let fetched = match (&sync, &key) {
+    let mut fetched = match (&sync, &key) {
         (Some(s), Some(k)) => nas::fetch(s, k),
         _ => None,
     };
+    let mut older_used = false;
+    match (&sync, &key, &fetched) {
+        (Some(s), Some(k), Some(_)) => {
+            let date = k.code.commit.as_deref().and_then(|c| nas::commit_date(root, c));
+            eprintln!("NAS   up to date: the NAS had the map of this checkout{}", date.map(|d| format!(" (commit {d})")).unwrap_or_default());
+            nas::newer_elsewhere(s, root, k);
+        }
+        (Some(s), Some(k), None) => {
+            if let Some(older) = nas::closest_older(s, root, k) {
+                if !nas::decide(root, k, &older, choice) {
+                    fetched = nas::fetch(s, &older.key);
+                    older_used = fetched.is_some();
+                    if older_used && older.behind > 0 {
+                        eprintln!("NAS   using the older map: it doesn't show the last {} commit(s); `wallplan map --rebuild` to catch up", older.behind);
+                    }
+                }
+            }
+            nas::newer_elsewhere(s, root, k);
+        }
+        _ => {}
+    }
     match &fetched {
         Some(info) => println!("{}", info["report"].as_str().unwrap_or("")),
         None => {
@@ -522,7 +550,7 @@ fn map_and_serve(root: &Path, port: u16, open_browser: bool, serve_it: bool) -> 
     }
     if let Some(s) = &sync {
         nas::push(s);
-        eprintln!("NAS   map ready in {:.1}s ({})", t.elapsed().as_secs_f64(), if fetched.is_some() { "from the NAS" } else { "scanned and built here" });
+        eprintln!("NAS   map ready in {:.1}s ({})", t.elapsed().as_secs_f64(), if older_used { "an older map from the NAS" } else if fetched.is_some() { "from the NAS" } else { "scanned and built here" });
     }
     if serve_it {
         serve_with(root, port, None, None, open_browser, false, false, sync)?;

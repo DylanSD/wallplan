@@ -387,3 +387,126 @@ pub fn ls(s: &Sync) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// What `wallplan map` does when the NAS has no map of this exact checkout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Choice {
+    /// Show the newest map there is and ask (in a terminal; elsewhere, build).
+    Ask,
+    /// Build a map of this checkout without asking (`--rebuild`).
+    Rebuild,
+    /// Use the newest earlier map without asking (`--use-latest`).
+    UseLatest,
+}
+
+/// A map on the NAS of an earlier state of this checkout.
+pub struct Older {
+    pub key: MapKey,
+    pub info: serde_json::Value,
+    /// how many commits older than this checkout (0: the same commit, built from other descriptions or without
+    /// this checkout's uncommitted changes)
+    pub behind: usize,
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let o = std::process::Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// A commit's date, `2026-12-20 14:02`, when this checkout knows it.
+pub fn commit_date(root: &Path, commit: &str) -> Option<String> {
+    git(root, &["show", "-s", "--format=%cd", "--date=format:%Y-%m-%d %H:%M", commit]).filter(|s| !s.is_empty())
+}
+
+fn at(info: &serde_json::Value) -> String {
+    info["at"].as_str().unwrap_or("").get(..16).unwrap_or("?").replace('T', " ")
+}
+
+/// The NAS's map closest to this checkout among its earlier commits (or the same commit built from other inputs).
+/// Reads the NAS's list of maps once and this repo's history once.
+pub fn closest_older(s: &Sync, root: &Path, head: &MapKey) -> Option<Older> {
+    let commit = head.code.commit.as_deref()?;
+    let history = git(root, &["rev-list", "-n", "5000", commit])?;
+    let behind: std::collections::HashMap<&str, usize> = history.lines().enumerate().map(|(i, c)| (c, i)).collect();
+    let versions = s.nas.ls(&s.path("maps")).ok()??;
+    let (version, n) = versions
+        .iter()
+        .filter(|e| e.dir && !e.name.contains('+') && !e.name.contains(".tmp-"))
+        .filter_map(|e| behind.get(e.name.as_str()).map(|n| (e.name.clone(), *n)))
+        .min_by_key(|(_, n)| *n)?;
+    // the newest map of that commit (usually there's one)
+    let mut best: Option<(String, serde_json::Value)> = None;
+    for i in s.nas.ls(&s.path(&format!("maps/{version}"))).ok()??.into_iter().filter(|e| e.dir && !e.name.contains(".tmp-")) {
+        let info: serde_json::Value = s
+            .nas
+            .get(&s.path(&format!("maps/{version}/{}/map.json", i.name)))
+            .ok()
+            .flatten()
+            .and_then(|(b, _)| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        if best.as_ref().is_none_or(|(_, b)| info["at"].as_str() > b["at"].as_str()) {
+            best = Some((i.name, info));
+        }
+    }
+    let (inputs, info) = best?;
+    let code = wallplan_nas::CodeVersion { version: version.clone(), commit: Some(version), branch: head.code.branch.clone(), dirty: false };
+    Some(Older { key: MapKey { code, inputs }, info, behind: n })
+}
+
+/// When the branch's newest map on the NAS is of a commit this checkout doesn't have yet, say so.
+pub fn newer_elsewhere(s: &Sync, root: &Path, head: &MapKey) {
+    let (Some(branch), Some(commit)) = (head.code.branch.as_deref(), head.code.commit.as_deref()) else { return };
+    let Ok(Some((b, _))) = s.nas.get(&s.path(&format!("branches/{branch}.json"))) else { return };
+    let Ok(p) = serde_json::from_slice::<serde_json::Value>(&b) else { return };
+    let Some(theirs) = p["commit"].as_str() else { return };
+    if theirs == commit || git(root, &["merge-base", "--is-ancestor", theirs, commit]).is_some() {
+        return;
+    }
+    say(&format!(
+        "the NAS has a newer map of {branch}: {} (built on {} at {}), which this checkout doesn't have; git pull to get it",
+        short(theirs),
+        p["device"].as_str().unwrap_or("?"),
+        at(&p)
+    ));
+}
+
+/// Show the newest earlier map against this checkout and decide whether to build. Returns true to build.
+pub fn decide(root: &Path, head: &MapKey, older: &Older, choice: Choice) -> bool {
+    let theirs = older.key.code.version.as_str();
+    let what = match (older.behind, head.code.dirty) {
+        (0, true) => "of the same commit, but without your uncommitted changes".to_string(),
+        (0, false) => "of the same commit, but built from older descriptions".to_string(),
+        (1, _) => "1 commit older".to_string(),
+        (n, _) => format!("{n} commits older"),
+    };
+    let ours = head.code.commit.as_deref().unwrap_or(&head.code.version);
+    say(&format!(
+        "newest map on the NAS: {} (commit {}; built on {} at {})",
+        short(theirs),
+        commit_date(root, theirs).unwrap_or_else(|| "?".into()),
+        older.info["device"].as_str().unwrap_or("?"),
+        at(&older.info)
+    ));
+    say(&format!(
+        "this checkout:         {}{} (commit {}): the map above is {what}",
+        short(ours),
+        if head.code.dirty { " + uncommitted changes" } else { "" },
+        commit_date(root, ours).unwrap_or_else(|| "?".into())
+    ));
+    match choice {
+        Choice::Rebuild => true,
+        Choice::UseLatest => false,
+        Choice::Ask => {
+            use std::io::{BufRead, IsTerminal, Write};
+            if !std::io::stdin().is_terminal() {
+                say("building a new map (not a terminal; --use-latest to use the one above instead)");
+                return true;
+            }
+            eprint!("NAS   build a new map of this checkout? [Y/n] (n: use the one above) ");
+            let _ = std::io::stderr().flush();
+            let mut line = String::new();
+            let _ = std::io::stdin().lock().read_line(&mut line);
+            !matches!(line.trim().to_ascii_lowercase().as_str(), "n" | "no")
+        }
+    }
+}
